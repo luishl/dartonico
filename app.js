@@ -409,7 +409,7 @@ function homeView() {
   }).join('');
   return `<div class="row spread"><h1>Entrenar</h1>${playerSelect('pid', pid)}</div>
     ${resume}
-    <div class="card" style="border-color:var(--gold)">
+    <div class="card" style="border-left-color:var(--red)">
       <span class="tag warn">Foco de hoy</span><h3 style="margin-top:6px">${fD.name}</h3><p class="small muted">${why}</p>
       <button class="primary block" data-action="drillstart" data-k="${f.k}">Empezar</button></div>
     <details class="card"><summary><b>Sesión recomendada (~35 min) para media ~38</b></summary>
