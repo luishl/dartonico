@@ -149,3 +149,10 @@ details.card summary { color: var(--text); }
 ul.tips { padding-left: 20px; margin: 6px 0; }
 ul.tips li { margin: 5px 0; }
 ul.tips li::marker { color: var(--red); }
+
+/* Quiz de cierres */
+.quiz-opts { display: grid; gap: 6px; }
+.quiz-opts button { font: 400 1.9rem/1 var(--display); letter-spacing: .06em; min-height: 60px; background: var(--panel); border-left: 4px solid var(--panel2); }
+.quiz-fb { text-align: center; margin: 8px 0 0; padding: 8px; border-radius: var(--radius); }
+.quiz-fb.ok { background: rgba(52, 110, 74, .35); color: var(--green-text); }
+.quiz-fb.ko { background: rgba(217, 31, 17, .18); color: #ffb4ab; }

@@ -40,5 +40,6 @@ Funciona sin conexión una vez instalada. Al cambiar archivos, sube la versión 
 | Escalera de cierres | Cierres | llegar a 55 |
 | Reloj de dobles | Dobles | ≤ 130 dardos |
 | Reloj de triples | Precisión | ≤ 150 dardos |
+| Quiz de cierres (sin diana) | Rutas de cierre | ≥ 18/20 aciertos |
 
 Los objetivos están en `DRILLS` dentro de `app.js`; súbelos a medida que mejores.

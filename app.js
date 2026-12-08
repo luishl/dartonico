@@ -161,7 +161,94 @@ const DRILLS = {
     better: 'low', target: 150, unit: 'dardos', ...atc('T'),
     how: 'Del T1 al T20, solo valen los triples. Más difícil: úsalo cuando el reloj normal te salga por debajo de 45 dardos.',
   },
+  quiz: {
+    name: 'Quiz de cierres', sub: '20 preguntas · sin diana', skill: 'Sin diana',
+    better: 'high', target: 18, unit: 'aciertos',
+    how: 'Para practicar sin diana: sale una puntuación y eliges el mejor cierre entre 4 opciones. Las incorrectas no suman bien, no terminan en doble o gastan más dardos de los necesarios. Las rutas buenas preparan con sencillos cuando se puede y buscan dobles «cómodos» (D20, D16, D8): si caes en el sencillo, te sigue quedando doble.',
+    init: () => ({ qs: Array.from({ length: 20 }, quizQuestion) }),
+    compute(inp, cfg) {
+      const qs = cfg.qs, n = inp.length;
+      const ok = inp.filter((a, i) => a === qs[i].ok).length;
+      return { done: n >= qs.length, score: ok, n, ok, total: qs.length, q: qs[n], prev: n ? { q: qs[n - 1], a: inp[n - 1] } : null };
+    },
+    feedback(st) {
+      if (!st.prev) return '';
+      const { q, a } = st.prev;
+      return a === q.ok
+        ? `<p class="quiz-fb ok">✔ ${q.n}: ${q.opts[q.ok]}</p>`
+        : `<p class="quiz-fb ko">✘ ${q.n}: era <b>${q.opts[q.ok]}</b><br><span class="small">${q.opts[a]}: ${quizWhy(q.n, q.opts[a])}</span></p>`;
+    },
+    render(st) {
+      return `${this.feedback(st)}<div class="big-target">${st.q.n}</div>
+        <p class="muted" style="text-align:center">Pregunta ${st.n + 1}/${st.total} · Aciertos ${st.ok}</p>
+        <div class="quiz-opts">${st.q.opts.map((o, i) => `<button data-action="din" data-v="${i}">${o}</button>`).join('')}</div>`;
+    },
+    detail: (st) => `${st.ok}/${st.total} aciertos`,
+  },
 };
+
+// ---------- Quiz de cierres ----------
+const SEGMENTS = Array.from({ length: 20 }, (_, i) => [String(i + 1), 'D' + (i + 1), 'T' + (i + 1)]).flat().concat('25', 'Bull');
+function segVal(l) {
+  if (l === 'Bull') return 50;
+  const m = /^([DT]?)(\d+)$/.exec(l);
+  return (m[1] === 'T' ? 3 : m[1] === 'D' ? 2 : 1) * Number(m[2]);
+}
+const isDouble = (l) => l === 'Bull' || l[0] === 'D';
+const pick = (a) => a[Math.floor(Math.random() * a.length)];
+// Una ruta "también válida" (suma bien, acaba en doble, mínimo de dardos) nunca se usa como opción falsa.
+const routeValid = (n, r) => sum(r.map(segVal)) === n && isDouble(r[r.length - 1]) && r.length === Checkout.minDarts(n);
+function quizWhy(n, opt) {
+  const r = opt.split(' '), s = sum(r.map(segVal));
+  if (s !== n) return `suma ${s}, no ${n}`;
+  if (!isDouble(r[r.length - 1])) return 'no termina en doble';
+  return 'usa más dardos de los necesarios';
+}
+function quizQuestion() {
+  // 65 % entre 2 y 100 (los cierres que más vas a tener), 35 % entre 101 y 170.
+  let n, best;
+  do {
+    n = Math.random() < 0.65 ? 2 + Math.floor(Math.random() * 99) : 101 + Math.floor(Math.random() * 70);
+    best = Checkout.suggest(n);
+  } while (!best);
+  const correct = best.join(' ');
+  const wrong = new Set();
+  for (let k = 0; k < 300 && wrong.size < 3; k++) {
+    let r = [...best];
+    const type = k % 3;
+    if (type === 0) {
+      // Cambia un dardo por uno cercano: la suma deja de cuadrar.
+      const i = Math.floor(Math.random() * r.length), v = segVal(r[i]);
+      const near = SEGMENTS.filter((l) => { const d = Math.abs(segVal(l) - v); return d > 0 && d <= 4 && isDouble(l) === isDouble(r[i]); });
+      if (!near.length) continue;
+      r[i] = pick(near);
+    } else if (type === 1) {
+      // Mismo valor final pero sin doble.
+      const v = segVal(r[r.length - 1]);
+      const same = SEGMENTS.filter((l) => !isDouble(l) && segVal(l) === v);
+      if (same.length) r[r.length - 1] = pick(same);
+      else {
+        if (r.length >= 3) continue;
+        const a = pick(SEGMENTS.filter((l) => !isDouble(l) && segVal(l) < v));
+        const b = SEGMENTS.find((l) => !isDouble(l) && segVal(l) === v - segVal(a));
+        if (!a || !b) continue;
+        r = [...r.slice(0, -1), a, b];
+      }
+    } else {
+      // Ruta válida pero con un dardo de más.
+      if (r.length >= 3) continue;
+      const s = 1 + Math.floor(Math.random() * 20);
+      const rest = n - s >= 2 ? Checkout.suggest(n - s, best.length) : null;
+      if (!rest) continue;
+      r = [String(s), ...rest];
+    }
+    const txt = r.join(' ');
+    if (r.length <= 3 && txt !== correct && !routeValid(n, r)) wrong.add(txt);
+  }
+  if (wrong.size < 3) return quizQuestion();
+  const opts = [correct, ...wrong].sort(() => Math.random() - 0.5);
+  return { n, opts, ok: opts.indexOf(correct) };
+}
 
 function drillHistory(key, pid) {
   return S.drills.filter((d) => d.key === key && d.pid === pid).sort((a, b) => a.t - b.t);
@@ -222,7 +309,7 @@ function drillView() {
   if (st.done) {
     const sm = drillSummary(c.key, c.pid);
     const better = sm.n && (D.better === 'high' ? st.score > sm.best : st.score < sm.best);
-    return `${head}<div class="card" style="text-align:center">
+    return `${head}${D.feedback ? D.feedback(st) : ''}<div class="card" style="text-align:center">
       <p class="muted">Resultado</p><div class="big-target">${st.score}</div><p>${D.unit} · ${D.detail ? D.detail(st) : ''}</p>
       <p>${!sm.n ? '¡Primera marca registrada!' : better ? '🔥 ¡Nuevo récord!' : `Récord: ${sm.best} · Media últimas 5: ${f1(sm.avg5)}`}</p>
       <p class="muted small">Objetivo nivel siguiente: ${D.better === 'high' ? '≥' : '≤'} ${D.target} ${D.unit}</p></div>
@@ -523,7 +610,7 @@ const actions = {
   // ejercicios
   drillstart: (d) => {
     if (S.currentDrill && S.currentDrill.inputs.length && !confirm('Hay un ejercicio a medias. ¿Descartarlo y empezar otro?')) return;
-    S.currentDrill = { key: d.k, pid: ui.pid, cfg: DRILLS[d.k].cfg || {}, inputs: [], t: Date.now() };
+    S.currentDrill = { key: d.k, pid: ui.pid, cfg: DRILLS[d.k].init?.() ?? DRILLS[d.k].cfg ?? {}, inputs: [], t: Date.now() };
     ui.screen = 'drill'; ui.kp = ''; save(); window.scrollTo(0, 0);
   },
   din: (d) => drillInput(Number(d.v)),
@@ -535,7 +622,7 @@ const actions = {
   },
   drillsave: () => {
     const c = S.currentDrill, st = drillState();
-    S.drills.push({ id: uid(), key: c.key, pid: c.pid, t: Date.now(), score: st.score, darts: c.inputs.length, cfg: c.cfg, detail: DRILLS[c.key].detail?.(st) });
+    S.drills.push({ id: uid(), key: c.key, pid: c.pid, t: Date.now(), score: st.score, darts: c.inputs.length, cfg: { ...c.cfg, qs: undefined }, detail: DRILLS[c.key].detail?.(st) });
     S.currentDrill = null; ui.screen = null; ui.tab = 'home'; save();
   },
   // teclado
