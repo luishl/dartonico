@@ -1,0 +1,623 @@
+'use strict';
+/* Dartónico — entrenamiento de dardos, estadísticas y marcador local.
+   Todo se guarda en localStorage del dispositivo (exportable desde Ajustes). */
+
+const KEY = 'dartonico.v1';
+const IMPOSSIBLE = new Set([163, 166, 169, 172, 173, 175, 176, 178, 179]);
+
+// ---------- Utilidades ----------
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const sum = (a) => a.reduce((x, y) => x + y, 0);
+const f1 = (n) => (n == null || !isFinite(n) ? '–' : (Math.round(n * 10) / 10).toFixed(1));
+const pct = (a, b) => (b ? Math.round((100 * a) / b) + '%' : '–');
+const fdate = (t) => new Date(t).toLocaleDateString('es-ES', { day: '2-digit', month: 'short' });
+const $ = (sel) => document.querySelector(sel);
+
+function load() {
+  try {
+    const d = JSON.parse(localStorage.getItem(KEY));
+    if (d && Array.isArray(d.players)) return d;
+  } catch (e) { /* datos corruptos o vacíos */ }
+  const me = { id: uid(), name: 'Yo' };
+  return { v: 1, players: [me], me: me.id, games: [], drills: [], currentMatch: null, currentDrill: null };
+}
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { alert('No se pudo guardar: ' + e.message); }
+}
+
+let S = load();
+const ui = {
+  tab: 'home',
+  screen: S.currentMatch ? 'match' : S.currentDrill ? 'drill' : null,
+  kp: '',
+  pid: S.me,
+  setup: { players: [S.me], start: 501, legs: 1, doubleOut: true },
+};
+const pname = (id) => S.players.find((p) => p.id === id)?.name ?? '¿?';
+
+function spark(vals, target) {
+  if (vals.length < 2) return '';
+  const w = 300, h = 60, p = 5;
+  const all = target != null ? [...vals, target] : vals;
+  const mn = Math.min(...all), mx = Math.max(...all);
+  const sy = (v) => h - p - (mx === mn ? 0.5 : (v - mn) / (mx - mn)) * (h - 2 * p);
+  const sx = (i) => p + (i * (w - 2 * p)) / (vals.length - 1);
+  const pts = vals.map((v, i) => sx(i).toFixed(1) + ',' + sy(v).toFixed(1)).join(' ');
+  const tl = target != null
+    ? `<line x1="0" x2="${w}" y1="${sy(target)}" y2="${sy(target)}" stroke="#f2b134" stroke-dasharray="5 5" stroke-width="1" vector-effect="non-scaling-stroke"/>`
+    : '';
+  return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">${tl}<polyline points="${pts}" fill="none" stroke="#2fbf71" stroke-width="2.5" vector-effect="non-scaling-stroke"/></svg>`;
+}
+
+function modal(html) { const m = $('#modal'); m.innerHTML = `<div class="box">${html}</div>`; m.hidden = false; }
+function closeModal() { const m = $('#modal'); m.hidden = true; m.innerHTML = ''; }
+
+// ---------- Ejercicios ----------
+// Cada ejercicio guarda una lista de entradas (inputs) y compute() deriva el estado:
+// así deshacer es simplemente quitar la última entrada.
+
+function atc(mode) {
+  const targets = Array.from({ length: 20 }, (_, i) => (mode === 'S' ? '' : mode) + (i + 1));
+  if (mode === 'S') targets.push('Bull');
+  if (mode === 'D') targets.push('D-Bull');
+  return {
+    compute(inp) {
+      let i = 0;
+      for (const h of inp) if (h) i++;
+      const hits = i;
+      return { done: i >= targets.length, score: inp.length, i, darts: inp.length, hits, target: targets[i], total: targets.length };
+    },
+    render(st) {
+      return `<div class="big-target">${st.target}</div>
+        <p class="muted" style="text-align:center">Objetivo ${st.i + 1}/${st.total} · Dardo ${st.darts + 1} (${(st.darts % 3) + 1}º de la tirada)<br>Acierto ${pct(st.hits, st.darts)} · ${st.darts} dardos</p>
+        <div class="grid2"><button class="danger" data-action="din" data-v="0">Fallo</button><button class="primary" data-action="din" data-v="1">Acierto</button></div>`;
+    },
+    detail: (st) => `${pct(st.hits, st.darts)} de acierto`,
+  };
+}
+
+const BOB = Array.from({ length: 20 }, (_, i) => ({ l: 'D' + (i + 1), v: 2 * (i + 1) })).concat({ l: 'D-Bull', v: 50 });
+
+const DRILLS = {
+  atc_s: {
+    name: 'Alrededor del reloj', sub: 'Sencillos 1→20→Bull', skill: 'Precisión / calentamiento',
+    better: 'low', target: 50, unit: 'dardos', ...atc('S'),
+    how: 'Ve del 1 al 20 y termina en el Bull. Vale cualquier parte del número (sencillo, doble o triple). Marca cada dardo como acierto o fallo; cuenta cuántos dardos necesitas.',
+  },
+  p20: {
+    name: 'Puntos al 20', sub: '30 dardos al T20', skill: 'Scoring / agrupación',
+    better: 'high', target: 450, unit: 'pts',
+    how: 'Apunta siempre al T20 durante 10 tiradas (30 dardos). Anota dónde cae cada dardo. 450 puntos equivalen a una media de 45 por tirada.',
+    compute(inp) {
+      const total = sum(inp), n = inp.length;
+      return { done: n >= 30, score: total, n, t20: inp.filter((v) => v === 60).length, avg: n ? (total / n) * 3 : 0, visit: inp.slice(n - (n % 3)) };
+    },
+    render(st) {
+      const b = (v, l, c = '') => `<button class="${c}" data-action="din" data-v="${v}">${l}</button>`;
+      return `<div class="big-target">${st.score}</div>
+        <p class="muted" style="text-align:center">Dardo ${st.n + 1}/30 · Media ${f1(st.avg)} · T20: ${st.t20}<br>Tirada actual: ${st.visit.join(' + ') || '—'}</p>
+        <div class="grid3">${b(0, 'Fuera', 'danger')}${b(1, '1')}${b(5, '5')}${b(20, 'S20')}${b(40, 'D20')}${b(60, 'T20', 'primary')}</div>`;
+    },
+    detail: (st) => `media ${f1(st.avg)} · ${st.t20} T20`,
+  },
+  bob27: {
+    name: "Bob's 27", sub: 'Dobles D1→D20→Bull', skill: 'Dobles',
+    better: 'high', target: 100, unit: 'pts',
+    how: 'Empiezas con 27 puntos. Tiras 3 dardos a cada doble (D1, D2… D20, Bull). Cada acierto suma el valor del doble; si fallas los 3, restas el valor del doble. Si llegas a 0 o menos, se acaba.',
+    compute(inp) {
+      let s = 27, r = 0, dead = false;
+      for (const h of inp) {
+        const t = BOB[r];
+        s += h ? t.v * h : -t.v;
+        r++;
+        if (s <= 0) { dead = true; break; }
+      }
+      return { done: dead || r >= BOB.length, score: s, r, dead, target: BOB[r]?.l, hits: sum(inp) };
+    },
+    render(st) {
+      return `<div class="big-target">${st.target}</div>
+        <p class="muted" style="text-align:center">Puntos: <b style="color:var(--text)">${st.score}</b> · Ronda ${st.r + 1}/21 · Dobles ${st.hits}/${st.r * 3}<br>¿Cuántos dardos entraron en el doble?</p>
+        <div class="grid4">${[0, 1, 2, 3].map((n) => `<button class="${n ? 'primary' : 'danger'}" data-action="din" data-v="${n}">${n}</button>`).join('')}</div>`;
+    },
+    detail: (st) => (st.dead ? `caído en ronda ${st.r}` : `completado · ${pct(st.hits, st.r * 3)} dobles`),
+  },
+  ladder: {
+    name: 'Escalera de cierres', sub: 'Desde 41, 9 dardos por cierre', skill: 'Cierres',
+    better: 'high', target: 55, unit: 'máx.', keypad: true, cfg: { start: 41, attempts: 10 },
+    how: 'Tienes 3 tiradas (9 dardos) para cerrar el número con doble. Si cierras, subes uno; si no, bajas uno (mínimo 41). 10 intentos. Puntuación: el cierre más alto conseguido.',
+    compute(inp, cfg) {
+      let target = cfg.start, rem = target, visits = 0, attempt = 0, ok = 0, best = 0;
+      for (const s of inp) {
+        visits++;
+        const left = rem - s;
+        if (!(left < 0 || left === 1)) rem = left; // si no es bust, descuenta
+        if (rem === 0) { ok++; best = Math.max(best, target); target++; rem = target; visits = 0; attempt++; }
+        else if (visits === 3) { target = Math.max(cfg.start, target - 1); rem = target; visits = 0; attempt++; }
+        if (attempt >= cfg.attempts) break;
+      }
+      return { done: attempt >= cfg.attempts, score: best, target, rem, visits, attempt, ok, total: cfg.attempts };
+    },
+    validate(st, s) {
+      if (s === st.rem && !Checkout.minDarts(s)) return `${s} no se puede cerrar con doble.`;
+      return null;
+    },
+    render(st) {
+      const co = Checkout.suggest(st.rem);
+      return `<div class="big-target">${st.rem}</div>
+        <p class="muted" style="text-align:center">Cierre de ${st.target} · Intento ${st.attempt + 1}/${st.total} · Tirada ${st.visits + 1}/3 · Cerrados ${st.ok}</p>
+        <p style="text-align:center;color:var(--gold)">${co ? co.join(' · ') : '&nbsp;'}</p>
+        ${keypad(`Puntos de la tirada`, [0, ['✔ Cerrado', st.rem]])}`;
+    },
+    detail: (st) => `${st.ok}/${st.total} cierres`,
+  },
+  atc_d: {
+    name: 'Reloj de dobles', sub: 'D1→D20→Bull', skill: 'Dobles',
+    better: 'low', target: 130, unit: 'dardos', ...atc('D'),
+    how: 'Como el reloj, pero solo valen los dobles: D1, D2… D20 y Bull. Cuenta los dardos que necesitas.',
+  },
+  atc_t: {
+    name: 'Reloj de triples', sub: 'T1→T20', skill: 'Precisión',
+    better: 'low', target: 150, unit: 'dardos', ...atc('T'),
+    how: 'Del T1 al T20, solo valen los triples. Más difícil: úsalo cuando el reloj normal te salga por debajo de 45 dardos.',
+  },
+};
+
+function drillHistory(key, pid) {
+  return S.drills.filter((d) => d.key === key && d.pid === pid).sort((a, b) => a.t - b.t);
+}
+function drillSummary(key, pid) {
+  const D = DRILLS[key], list = drillHistory(key, pid), sc = list.map((d) => d.score);
+  if (!sc.length) return { n: 0, list, sc, progress: 0 };
+  const best = D.better === 'high' ? Math.max(...sc) : Math.min(...sc);
+  const last5 = sc.slice(-5), avg5 = sum(last5) / last5.length;
+  const progress = D.better === 'high' ? Math.max(0, avg5) / D.target : D.target / avg5;
+  return { n: sc.length, list, sc, last: sc[sc.length - 1], best, avg5, progress: Math.min(progress, 1.5) };
+}
+
+// ---------- Teclado numérico (X01 y escalera) ----------
+function keypad(hint, quick) {
+  const q = quick.map((x) => (Array.isArray(x) ? `<button data-action="kpq" data-v="${x[1]}" class="primary">${x[0]}</button>` : `<button data-action="kpq" data-v="${x}">${x}</button>`)).join('');
+  return `<div class="display"><span class="hint">${hint}</span><span id="kpv">${ui.kp || '&nbsp;'}</span></div>
+    <div class="quick">${q}</div>
+    <div class="keypad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `<button data-action="kp" data-v="${n}">${n}</button>`).join('')}
+      <button data-action="kpdel">⌫</button><button data-action="kp" data-v="0">0</button><button class="primary" data-action="kpok">OK</button></div>`;
+}
+function validVisit(s) {
+  if (!Number.isInteger(s) || s < 0 || s > 180) return 'Puntuación entre 0 y 180.';
+  if (IMPOSSIBLE.has(s)) return `${s} no es posible con 3 dardos.`;
+  return null;
+}
+function submitScore(s) {
+  const err = validVisit(s);
+  if (err) { ui.kp = ''; toast(err); render(); return; }
+  ui.kp = '';
+  if (ui.screen === 'match') x01Submit(s);
+  else if (ui.screen === 'drill') drillInput(s);
+}
+function toast(msg) {
+  modal(`<p>${esc(msg)}</p><button class="primary block" data-action="close">Vale</button>`);
+}
+
+// ---------- Sesión de ejercicio ----------
+function drillState() {
+  const c = S.currentDrill;
+  return DRILLS[c.key].compute(c.inputs, c.cfg);
+}
+function drillInput(v) {
+  const c = S.currentDrill, D = DRILLS[c.key];
+  const st = drillState();
+  if (st.done) return;
+  const err = D.validate?.(st, v);
+  if (err) { toast(err); return; }
+  c.inputs.push(v);
+  save();
+  render();
+}
+function drillView() {
+  const c = S.currentDrill, D = DRILLS[c.key], st = drillState();
+  const head = `<div class="row spread"><div><h1 style="margin:0">${D.name}</h1><span class="muted small">${esc(pname(c.pid))} · ${D.skill}</span></div>
+    <button class="ghost" data-action="drillquit">✕</button></div>
+    <details><summary>Cómo se juega</summary><p class="small">${D.how}</p></details>`;
+  if (st.done) {
+    const sm = drillSummary(c.key, c.pid);
+    const better = sm.n && (D.better === 'high' ? st.score > sm.best : st.score < sm.best);
+    return `${head}<div class="card" style="text-align:center">
+      <p class="muted">Resultado</p><div class="big-target">${st.score}</div><p>${D.unit} · ${D.detail ? D.detail(st) : ''}</p>
+      <p>${!sm.n ? '¡Primera marca registrada!' : better ? '🔥 ¡Nuevo récord!' : `Récord: ${sm.best} · Media últimas 5: ${f1(sm.avg5)}`}</p>
+      <p class="muted small">Objetivo nivel siguiente: ${D.better === 'high' ? '≥' : '≤'} ${D.target} ${D.unit}</p></div>
+      <div class="grid2"><button data-action="dundo">Deshacer último</button><button class="primary" data-action="drillsave">Guardar</button></div>`;
+  }
+  return `${head}<div style="margin-top:8px">${D.render(st)}</div>
+    <div class="row" style="margin-top:10px"><button class="grow" data-action="dundo" ${c.inputs.length ? '' : 'disabled'}>↶ Deshacer</button></div>`;
+}
+
+// ---------- X01 ----------
+function legOf(m) { return m.legs[m.legs.length - 1]; }
+function curPi(m) { const l = legOf(m); return (l.starter + l.visits.length) % m.players.length; }
+function remaining(m, leg, pi) { return m.start - sum(leg.visits.filter((v) => v.pi === pi && !v.bust).map((v) => v.s)); }
+
+function x01Stats(pid, games) {
+  const r = { games: 0, won: 0, legs: 0, legsWon: 0, pts: 0, darts: 0, f9p: 0, f9d: 0, high: 0, t60: 0, t100: 0, t140: 0, t180: 0, coOpp: 0, co: 0, hiCo: 0, bestLeg: null, avgs: [] };
+  for (const g of games) {
+    const pi = g.players.indexOf(pid);
+    if (pi < 0) continue;
+    r.games++;
+    if (g.winner === pi) r.won++;
+    let gp = 0, gd = 0;
+    for (const leg of g.legs) {
+      if (!leg.visits.length) continue;
+      r.legs++;
+      let k = 0, legDarts = 0;
+      for (const v of leg.visits) {
+        if (v.pi !== pi) continue;
+        k++;
+        const pts = v.bust ? 0 : v.s;
+        r.pts += pts; r.darts += v.d; gp += pts; gd += v.d; legDarts += v.d;
+        if (k <= 3) { r.f9p += pts; r.f9d += v.d; }
+        if (pts > r.high) r.high = pts;
+        if (pts === 180) r.t180++; else if (pts >= 140) r.t140++; else if (pts >= 100) r.t100++; else if (pts >= 60) r.t60++;
+        if (v.rem <= 50 && v.rem > 1) r.coOpp++;
+        if (v.win) { r.co++; r.hiCo = Math.max(r.hiCo, v.s); }
+      }
+      if (leg.winner === pi) {
+        r.legsWon++;
+        if (r.bestLeg == null || legDarts < r.bestLeg) r.bestLeg = legDarts;
+      }
+    }
+    if (gd) r.avgs.push((gp / gd) * 3);
+  }
+  r.avg = r.darts ? (r.pts / r.darts) * 3 : null;
+  r.f9 = r.f9d ? (r.f9p / r.f9d) * 3 : null;
+  return r;
+}
+
+function x01Submit(s) {
+  const m = S.currentMatch;
+  if (m.finished) return;
+  const leg = legOf(m), pi = curPi(m), rem = remaining(m, leg, pi);
+  const left = rem - s;
+  const bust = left < 0 || (m.doubleOut && left === 1);
+  if (left === 0) {
+    const min = m.doubleOut ? Checkout.minDarts(s) : Math.ceil(s / 60);
+    if (!min) { toast(`${s} no se puede cerrar${m.doubleOut ? ' con doble' : ''}.`); return; }
+    if (min === 3) return x01Finish(s, 3);
+    const opts = [1, 2, 3].filter((d) => d >= min);
+    modal(`<h3>🎯 ¡Cierre de ${s}!</h3><p class="muted">¿Con cuántos dardos?</p>
+      <div class="grid3">${opts.map((d) => `<button class="primary" data-action="x01fin" data-s="${s}" data-d="${d}">${d}</button>`).join('')}</div>
+      <button class="ghost block" style="margin-top:8px" data-action="close">Cancelar</button>`);
+    return;
+  }
+  leg.visits.push({ pi, s, bust, d: 3, rem });
+  save();
+  render();
+}
+function x01Finish(s, d) {
+  closeModal();
+  const m = S.currentMatch, leg = legOf(m), pi = curPi(m), rem = remaining(m, leg, pi);
+  leg.visits.push({ pi, s, bust: false, d, rem, win: true });
+  leg.winner = pi;
+  m.legsWon[pi]++;
+  if (m.legsWon[pi] >= m.legsToWin) { m.finished = true; m.winner = pi; }
+  else m.legs.push({ starter: (leg.starter + 1) % m.players.length, visits: [], winner: null });
+  save();
+  render();
+}
+function x01Undo() {
+  const m = S.currentMatch;
+  let leg = legOf(m);
+  if (!leg.visits.length) {
+    if (m.legs.length < 2) return;
+    m.legs.pop();
+    leg = legOf(m);
+  }
+  const v = leg.visits.pop();
+  if (v?.win) { m.legsWon[v.pi]--; leg.winner = null; m.finished = false; m.winner = null; }
+  save();
+  render();
+}
+
+function matchView() {
+  const m = S.currentMatch;
+  if (m.finished) return matchSummary(m);
+  const leg = legOf(m), cur = curPi(m);
+  const stats = m.players.map((pid) => x01Stats(pid, [m]));
+  const cards = m.players.map((pid, pi) => {
+    const rem = remaining(m, leg, pi);
+    const co = Checkout.suggest(rem);
+    const last = [...leg.visits].reverse().find((v) => v.pi === pi);
+    return `<div class="pl ${pi === cur ? 'on' : ''}">
+      <div class="row spread"><span class="name">${pi === leg.starter ? '● ' : ''}${esc(pname(pid))}</span><span class="legs">${m.legsWon[pi]}</span></div>
+      <div class="rem">${rem}</div>
+      <div class="co">${co && m.doubleOut ? co.join(' ') : ''}</div>
+      <div class="meta">Media ${f1(stats[pi].avg)} · Últ. ${last ? (last.bust ? 'BUST' : last.s) : '–'}</div></div>`;
+  }).join('');
+  const curRem = remaining(m, leg, cur);
+  return `<div class="row spread"><span class="muted small">${m.start} · ${m.doubleOut ? 'Double out' : 'Straight out'} · Al mejor de ${m.legsToWin * 2 - 1} · Leg ${m.legs.length}</span>
+      <button class="ghost" data-action="matchexit">Menú</button></div>
+    <div class="players">${cards}</div>
+    ${keypad(`Turno de ${esc(pname(m.players[cur]))}`, [0, 26, 41, 45, 60, 81, 85, 100, 140, 180])}
+    <div class="grid2" style="margin-top:8px"><button data-action="x01undo">↶ Deshacer</button>
+      <button class="primary" data-action="kpq" data-v="${curRem}" ${curRem <= 170 ? '' : 'disabled'}>✔ Cierre (${curRem})</button></div>`;
+}
+
+function matchSummary(m) {
+  const rows = m.players.map((pid, pi) => {
+    const r = x01Stats(pid, [m]);
+    return `<tr><td>${pi === m.winner ? '🏆 ' : ''}${esc(pname(pid))}</td><td class="num">${m.legsWon[pi]}</td><td class="num">${f1(r.avg)}</td><td class="num">${f1(r.f9)}</td><td class="num">${r.high}</td><td class="num">${r.hiCo || '–'}</td></tr>`;
+  }).join('');
+  return `<h1>🏆 ${esc(pname(m.players[m.winner]))} gana</h1>
+    <div class="card"><table><tr><th>Jugador</th><th class="num">Legs</th><th class="num">Media</th><th class="num">1ª 9</th><th class="num">Máx</th><th class="num">Cierre</th></tr>${rows}</table></div>
+    <div class="grid2"><button data-action="x01undo">↶ Deshacer último</button><button class="primary" data-action="matchsave">Guardar partida</button></div>
+    <button class="block" style="margin-top:8px" data-action="rematch">Guardar y revancha</button>`;
+}
+
+function startMatch(cfg) {
+  const n = cfg.players.length;
+  S.currentMatch = {
+    id: uid(), t: Date.now(), start: cfg.start, doubleOut: cfg.doubleOut, legsToWin: cfg.legs,
+    players: [...cfg.players], legsWon: Array(n).fill(0), legs: [{ starter: 0, visits: [], winner: null }], finished: false, winner: null,
+  };
+  ui.screen = 'match';
+  ui.kp = '';
+  save();
+  render();
+}
+function saveMatch() {
+  const m = S.currentMatch;
+  S.games.push(m);
+  S.currentMatch = null;
+  ui.screen = null;
+  ui.tab = 'match';
+  save();
+  return m;
+}
+
+// ---------- Vistas de pestañas ----------
+function playerSelect(action, current) {
+  return `<select data-change="${action}" style="font:inherit;background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:8px">
+    ${S.players.map((p) => `<option value="${p.id}" ${p.id === current ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>`;
+}
+
+function focusDrill(pid) {
+  // El ejercicio más flojo respecto a su objetivo (o sin medir aún) es el foco.
+  const order = ['p20', 'bob27', 'ladder', 'atc_s', 'atc_d'];
+  let pick = null;
+  for (const k of order) {
+    const sm = drillSummary(k, pid);
+    if (!pick || sm.progress < pick.sm.progress) pick = { k, sm };
+  }
+  return pick;
+}
+
+function homeView() {
+  const pid = ui.pid;
+  const resume = S.currentDrill
+    ? `<div class="card tap" data-action="resume" data-s="drill"><b>▶ Continuar: ${DRILLS[S.currentDrill.key].name}</b></div>` : '';
+  const f = focusDrill(pid);
+  const fD = DRILLS[f.k];
+  const why = f.sm.n ? `Tu media reciente (${f1(f.sm.avg5)}) es la más lejana a su objetivo (${fD.target}).` : 'Aún no tienes marca: haz uno para medir tu punto de partida.';
+  const cards = Object.entries(DRILLS).map(([k, D]) => {
+    const sm = drillSummary(k, pid);
+    const reached = sm.n && sm.progress >= 1;
+    return `<div class="card tap" data-action="drillstart" data-k="${k}">
+      <div class="row spread"><h3>${D.name}</h3><span class="tag ${reached ? 'ok' : sm.n ? 'warn' : ''}">${D.skill}</span></div>
+      <div class="muted small">${D.sub}</div>
+      <div class="row spread small" style="margin-top:6px"><span>${sm.n ? `Últ. <b>${sm.last}</b> · Récord <b>${sm.best}</b> · ${sm.n} sesiones` : 'Sin datos'}</span>
+      <span class="muted">Obj. ${D.better === 'high' ? '≥' : '≤'}${D.target}</span></div>
+      ${sm.n ? `<div class="bar"><i style="width:${Math.min(100, sm.progress * 100)}%"></i></div>` : ''}</div>`;
+  }).join('');
+  return `<div class="row spread"><h1>Entrenar</h1>${playerSelect('pid', pid)}</div>
+    ${resume}
+    <div class="card" style="border-color:var(--gold)">
+      <span class="tag warn">Foco de hoy</span><h3 style="margin-top:6px">${fD.name}</h3><p class="small muted">${why}</p>
+      <button class="primary block" data-action="drillstart" data-k="${f.k}">Empezar</button></div>
+    <details class="card"><summary><b>Sesión recomendada (~35 min) para media ~38</b></summary>
+      <ul class="tips small">
+        <li><b>5′ Alrededor del reloj</b> — calentamiento y ritmo de lanzamiento.</li>
+        <li><b>10′ Puntos al 20 ×2</b> — a tu nivel, el mayor salto de media viene de agrupar en el 20 (y no irte al 1/5).</li>
+        <li><b>10′ Bob's 27</b> — dobles; es lo que te hace ganar legs.</li>
+        <li><b>10′ Escalera de cierres</b> — aprender rutas de cierre bajo presión.</li>
+        <li><b>1 vez/semana: 501 en solitario</b> (pestaña Partida con un jugador) para medir tu media real.</li>
+      </ul>
+      <p class="small muted">Regla: cambia de ejercicio cuando superes su objetivo en la media de tus últimas 5 sesiones (la barra verde llega al final). Pasa entonces al reloj de dobles y al de triples.</p>
+    </details>
+    <h2>Ejercicios</h2>${cards}`;
+}
+
+function matchTabView() {
+  const st = ui.setup;
+  if (S.currentMatch) {
+    return `<h1>Partida</h1><div class="card tap" data-action="resume" data-s="match"><b>▶ Continuar partida en curso</b>
+      <div class="muted small">${S.currentMatch.players.map(pname).map(esc).join(' vs ')} · ${S.currentMatch.start}</div></div>
+      <button class="danger block" data-action="matchdiscard">Descartar partida en curso</button>`;
+  }
+  const opt = (field, val, label) => `<button class="${st[field] === val ? 'sel' : ''}" data-action="setup" data-f="${field}" data-v="${val}">${label}</button>`;
+  const recent = [...S.games].reverse().slice(0, 8).map((g) => {
+    const avgs = g.players.map((pid) => f1(x01Stats(pid, [g]).avg));
+    return `<tr><td>${fdate(g.t)}</td><td>${g.players.map((pid, i) => (i === g.winner ? '<b>' + esc(pname(pid)) + '</b>' : esc(pname(pid)))).join(' – ')}</td><td class="num">${g.legsWon.join('-')}</td><td class="num">${avgs.join(' / ')}</td></tr>`;
+  }).join('');
+  return `<h1>Nueva partida X01</h1>
+    <h2>Jugadores (en orden de tiro)</h2>
+    <div class="row wrap">${S.players.map((p) => {
+      const i = st.players.indexOf(p.id);
+      return `<button class="${i >= 0 ? 'sel' : ''}" data-action="setupPlayer" data-id="${p.id}">${i >= 0 ? i + 1 + '. ' : ''}${esc(p.name)}</button>`;
+    }).join('')}<button data-action="addPlayer">＋ Añadir</button></div>
+    <h2>Puntos</h2><div class="grid3">${opt('start', 301, '301')}${opt('start', 501, '501')}${opt('start', 701, '701')}</div>
+    <h2>Legs</h2><div class="grid4">${opt('legs', 1, '1')}${opt('legs', 2, 'Mejor 3')}${opt('legs', 3, 'Mejor 5')}${opt('legs', 4, 'Mejor 7')}</div>
+    <h2>Salida</h2><div class="grid2">${opt('doubleOut', true, 'Double out')}${opt('doubleOut', false, 'Straight out')}</div>
+    <button class="primary block" style="margin-top:16px" data-action="matchstart" ${st.players.length ? '' : 'disabled'}>Empezar ${st.players.length === 1 ? '(solo, mide tu media)' : ''}</button>
+    ${recent ? `<h2>Últimas partidas</h2><div class="card"><table><tr><th>Fecha</th><th>Jugadores</th><th class="num">Legs</th><th class="num">Medias</th></tr>${recent}</table></div>` : ''}`;
+}
+
+function statsView() {
+  const pid = ui.pid;
+  const r = x01Stats(pid, S.games);
+  const s = (v, l) => `<div class="stat"><b>${v}</b><span>${l}</span></div>`;
+  const drills = Object.entries(DRILLS).map(([k, D]) => {
+    const sm = drillSummary(k, pid);
+    if (!sm.n) return '';
+    return `<div class="card"><div class="row spread"><h3>${D.name}</h3><span class="muted small">${sm.n} sesiones</span></div>
+      <div class="row spread small"><span>Últ. <b>${sm.last}</b></span><span>Récord <b>${sm.best}</b></span><span>Media 5 <b>${f1(sm.avg5)}</b></span><span class="muted">Obj. ${D.target}</span></div>
+      ${spark(sm.sc.slice(-30), D.target)}</div>`;
+  }).join('');
+  return `<div class="row spread"><h1>Estadísticas</h1>${playerSelect('pid', pid)}</div>
+    <h2>Partidas X01</h2>
+    ${r.games ? `<div class="stats">
+      ${s(f1(r.avg), 'Media 3 dardos')}${s(f1(r.f9), 'Media 1ª 9')}${s(`${r.won}/${r.games}`, 'Partidas ganadas')}
+      ${s(`${r.legsWon}/${r.legs}`, 'Legs ganados')}${s(pct(r.co, r.coOpp), 'Cierre (≤50)')}${s(r.hiCo || '–', 'Cierre máx.')}
+      ${s(r.bestLeg ?? '–', 'Mejor leg (dardos)')}${s(r.high, 'Tirada máx.')}${s(`${r.t60}/${r.t100}`, '60+ / 100+')}
+      ${s(r.t140, '140+')}${s(r.t180, '180')}${s(r.darts, 'Dardos')}</div>
+      ${r.avgs.length > 1 ? `<div class="card" style="margin-top:8px"><span class="muted small">Media por partida (objetivo 45)</span>${spark(r.avgs.slice(-30), 45)}</div>` : ''}`
+      : '<p class="muted">Aún no hay partidas guardadas.</p>'}
+    <h2>Entrenamiento</h2>${drills || '<p class="muted">Aún no hay ejercicios guardados.</p>'}`;
+}
+
+function settingsView() {
+  return `<h1>Ajustes</h1>
+    <h2>Jugadores</h2>
+    ${S.players.map((p) => `<div class="card row spread"><span>${esc(p.name)} ${p.id === S.me ? '<span class="tag ok">tú</span>' : ''}</span>
+      <span class="row"><button data-action="renamePlayer" data-id="${p.id}">✎</button>${p.id === S.me ? '' : `<button data-action="setMe" data-id="${p.id}">Soy yo</button>`}</span></div>`).join('')}
+    <button class="block" data-action="addPlayer">＋ Añadir jugador</button>
+    <h2>Copia de seguridad</h2>
+    <p class="small muted">Los datos se guardan solo en este dispositivo. Exporta de vez en cuando para no perderlos.</p>
+    <div class="grid2"><button data-action="export">Exportar</button><button data-action="import">Importar</button></div>
+    <input type="file" id="importFile" accept="application/json" hidden>
+    <h2>Instalar en el móvil</h2>
+    <p class="small muted">Android (Chrome): menú ⋮ → «Instalar aplicación». iPhone (Safari): Compartir → «Añadir a pantalla de inicio».</p>
+    <h2>Zona peligrosa</h2><button class="danger block" data-action="reset">Borrar todos los datos</button>`;
+}
+
+// ---------- Render y eventos ----------
+let wakeLock = null;
+async function keepAwake(on) {
+  try {
+    if (on && !wakeLock && 'wakeLock' in navigator) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => (wakeLock = null)); }
+    if (!on && wakeLock) { await wakeLock.release(); wakeLock = null; }
+  } catch (e) { /* no soportado */ }
+}
+
+function render() {
+  if (ui.screen === 'match' && !S.currentMatch) ui.screen = null;
+  if (ui.screen === 'drill' && !S.currentDrill) ui.screen = null;
+  const playing = !!ui.screen;
+  document.body.classList.toggle('playing', playing);
+  keepAwake(playing);
+  document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === ui.tab));
+  let html;
+  if (ui.screen === 'match') html = matchView();
+  else if (ui.screen === 'drill') html = drillView();
+  else html = { home: homeView, match: matchTabView, stats: statsView, settings: settingsView }[ui.tab]();
+  $('#app').innerHTML = html;
+}
+
+function askName(title, def = '') {
+  const n = prompt(title, def);
+  return n && n.trim() ? n.trim().slice(0, 24) : null;
+}
+
+const actions = {
+  tab: (d) => { ui.tab = d.tab; window.scrollTo(0, 0); },
+  close: () => closeModal(),
+  resume: (d) => { ui.screen = d.s; },
+  // ejercicios
+  drillstart: (d) => {
+    if (S.currentDrill && S.currentDrill.inputs.length && !confirm('Hay un ejercicio a medias. ¿Descartarlo y empezar otro?')) return;
+    S.currentDrill = { key: d.k, pid: ui.pid, cfg: DRILLS[d.k].cfg || {}, inputs: [], t: Date.now() };
+    ui.screen = 'drill'; ui.kp = ''; save(); window.scrollTo(0, 0);
+  },
+  din: (d) => drillInput(Number(d.v)),
+  dundo: () => { S.currentDrill.inputs.pop(); save(); },
+  drillquit: () => {
+    if (S.currentDrill.inputs.length && !confirm('¿Salir? El ejercicio queda a medias y podrás continuarlo.')) return;
+    if (!S.currentDrill.inputs.length) S.currentDrill = null;
+    ui.screen = null; save();
+  },
+  drillsave: () => {
+    const c = S.currentDrill, st = drillState();
+    S.drills.push({ id: uid(), key: c.key, pid: c.pid, t: Date.now(), score: st.score, darts: c.inputs.length, cfg: c.cfg, detail: DRILLS[c.key].detail?.(st) });
+    S.currentDrill = null; ui.screen = null; ui.tab = 'home'; save();
+  },
+  // teclado
+  kp: (d) => { if (ui.kp.length < 3) ui.kp = (ui.kp === '0' ? '' : ui.kp) + d.v; const el = $('#kpv'); if (el) el.textContent = ui.kp; return false; },
+  kpdel: () => { ui.kp = ui.kp.slice(0, -1); const el = $('#kpv'); if (el) el.innerHTML = ui.kp || '&nbsp;'; return false; },
+  kpok: () => { if (ui.kp !== '') submitScore(Number(ui.kp)); return false; },
+  kpq: (d) => { submitScore(Number(d.v)); return false; },
+  // partida
+  setup: (d) => { ui.setup[d.f] = d.f === 'doubleOut' ? d.v === 'true' : Number(d.v); },
+  setupPlayer: (d) => {
+    const a = ui.setup.players, i = a.indexOf(d.id);
+    if (i >= 0) a.splice(i, 1); else a.push(d.id);
+  },
+  addPlayer: () => {
+    const n = askName('Nombre del jugador');
+    if (!n) return;
+    const p = { id: uid(), name: n };
+    S.players.push(p);
+    if (ui.tab === 'match') ui.setup.players.push(p.id);
+    save();
+  },
+  matchstart: () => startMatch(ui.setup),
+  x01fin: (d) => { x01Finish(Number(d.s), Number(d.d)); return false; },
+  x01undo: () => { x01Undo(); return false; },
+  matchexit: () => { ui.screen = null; ui.tab = 'match'; },
+  matchdiscard: () => { if (confirm('¿Descartar la partida en curso? No se guardará.')) { S.currentMatch = null; save(); } },
+  matchsave: () => { saveMatch(); },
+  rematch: () => {
+    const m = saveMatch();
+    // revancha: rota quién empieza
+    startMatch({ players: [...m.players.slice(1), m.players[0]], start: m.start, legs: m.legsToWin, doubleOut: m.doubleOut });
+    return false;
+  },
+  // ajustes
+  renamePlayer: (d) => { const p = S.players.find((x) => x.id === d.id); const n = askName('Nuevo nombre', p.name); if (n) { p.name = n; save(); } },
+  setMe: (d) => { S.me = d.id; ui.pid = d.id; save(); },
+  export: () => {
+    const blob = new Blob([JSON.stringify({ ...S, currentDrill: null }, null, 1)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `dartonico-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    return false;
+  },
+  import: () => { $('#importFile').click(); return false; },
+  reset: () => {
+    if (confirm('¿Borrar TODOS los datos (jugadores, partidas y entrenamientos)?') && confirm('Seguro? No se puede deshacer.')) {
+      localStorage.removeItem(KEY); S = load(); ui.pid = S.me; ui.setup.players = [S.me]; ui.screen = null; save();
+    }
+  },
+};
+
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-action]');
+  if (!b || b.disabled) return;
+  const fn = actions[b.dataset.action];
+  if (!fn) return;
+  if (fn(b.dataset, b) !== false) render();
+});
+document.addEventListener('change', (e) => {
+  if (e.target.dataset.change === 'pid') { ui.pid = e.target.value; render(); }
+  if (e.target.id === 'importFile' && e.target.files[0]) {
+    e.target.files[0].text().then((txt) => {
+      try {
+        const d = JSON.parse(txt);
+        if (!Array.isArray(d.players) || !Array.isArray(d.games) || !Array.isArray(d.drills)) throw new Error('formato no válido');
+        if (!confirm(`Importar ${d.games.length} partidas y ${d.drills.length} ejercicios? Sustituye los datos actuales.`)) return;
+        S = { ...d, currentDrill: null, currentMatch: d.currentMatch ?? null };
+        ui.pid = S.me; ui.setup.players = [S.me]; save(); render();
+      } catch (err) { toast('No se pudo importar: ' + err.message); }
+    });
+  }
+});
+// Teclado físico (útil en tablet/PC)
+document.addEventListener('keydown', (e) => {
+  if (!$('#kpv') || !$('#modal').hidden) return;
+  if (/^[0-9]$/.test(e.key)) actions.kp({ v: e.key });
+  else if (e.key === 'Backspace') actions.kpdel();
+  else if (e.key === 'Enter') actions.kpok();
+});
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && ui.screen) { wakeLock = null; keepAwake(true); } });
+
+if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js');
+render();
