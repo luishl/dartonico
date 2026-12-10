@@ -28,6 +28,7 @@ Funciona sin conexión una vez instalada. Al cambiar archivos, sube la versión 
 - `app.js` — estado, ejercicios, marcador X01, estadísticas y vistas.
 - `checkout.js` — calculadora de cierres (double out).
 - `board.js` — diana táctil: geometría real (mm) y dibujo SVG.
+- `games.js` — Cricket, Shanghái, Burma Road y Killer (solo o con amigos).
 - `sw.js` — service worker (offline).
 - `manifest.webmanifest`, `icons/` — instalación como app.
 
@@ -43,9 +44,16 @@ Funciona sin conexión una vez instalada. Al cambiar archivos, sube la versión 
 | Reloj de dobles | Dobles | ≤ 130 dardos |
 | Reloj de triples | Precisión | ≤ 150 dardos |
 | Quiz de cierres (sin diana) | Rutas de cierre | ≥ 18/20 aciertos |
+| Cricket en solitario | Triples 15–20 y Bull | ≤ 80 dardos para cerrarlo todo |
+| Shanghái 1→20 | Precisión / triples | ≥ 170 pts |
+| Burma Road | Constancia (fallar te deja en la mitad) | ≥ 90 pts |
 
 Los objetivos de la tabla son el **nivel 1**. Suben solos: cuando la media de 5 sesiones jugadas en un nivel alcanza su objetivo, se pasa al siguiente (los niveles están en `levels` de cada ejercicio en `DRILLS`, `app.js`). La media en partidas X01 tiene sus propios niveles: 45 → 50 → 55 → 60 → 70.
 El nivel se calcula siempre a partir del historial guardado, así que se conserva al exportar e importar datos.
+
+## Juegos con amigos
+
+En la pestaña Partida se elige el juego: X01, Cricket (normal o cut-throat), Shanghái (1→7, 1→10 o 1→20), Burma Road o Killer (2 jugadores o más). Se marca dardo a dardo, tocando la diana o con botones, y la voz canta las jugadas y de quién es el turno. Cricket, Shanghái y Burma Road con un solo jugador cuentan como ejercicio, con sus niveles; con varios se guardan en «Últimos juegos». La lógica está en `games.js`: cada dardo se guarda como `número × 10 + multiplicador` y el estado se recalcula desde la lista de dardos, así que deshacer es quitar el último.
 
 ## Juegos de dardos
 

@@ -192,3 +192,24 @@ svg.board .nums { font-family: var(--display); }
 #taplabel { text-align: center; font: 400 1.8rem/1 var(--display); letter-spacing: .04em; min-height: 1.8rem; margin: 6px 0; color: var(--gold); }
 #taplabel.muted { font: 400 .95rem/1.8rem Figtree, sans-serif; letter-spacing: 0; color: var(--muted); }
 .big-target.compact { font-size: 3.4rem; margin: 2px 0 0; }
+
+/* Juegos con amigos (Cricket, Shanghái, Burma Road, Killer) */
+.gsel { margin-bottom: 8px; }
+.gsel button { font-size: 1.15rem !important; min-height: 46px !important; }
+.grid5 { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
+.grid5 button { min-height: 44px; padding: 4px 0; font: 400 1.15rem/1 var(--display); }
+.gcards { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 4px; margin-bottom: 8px; }
+.gc { background: var(--panel); border-left: 4px solid transparent; padding: 6px 8px; display: flex; flex-direction: column; min-width: 0; }
+.gc .name { font: 400 1.1rem/1 var(--display); letter-spacing: .03em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gc b { font: 400 2.2rem/1.05 var(--display); color: var(--gold); }
+.gc .meta { font-size: .75rem; color: var(--muted); min-height: 1em; }
+.gc.on { border-left-color: var(--red); background: var(--panel2); }
+.gc.win { border-left-color: var(--gold); }
+.crtable { margin-bottom: 8px; text-align: center; table-layout: fixed; }
+.crtable th, .crtable td { text-align: center; padding: 3px 2px; }
+.crtable th { font: 400 1rem/1.1 var(--display); text-transform: uppercase; color: var(--muted); }
+.crtable th b { font-size: 1.6rem; color: var(--gold); }
+.crtable th.on, .crtable td.on { background: var(--panel2); color: var(--text); }
+.crtable .crn { font: 400 1.4rem/1 var(--display); color: var(--gold); width: 22%; }
+.crtable .crm { font-size: 1.35rem; font-weight: 700; }
+.crtable tr.dead { opacity: .35; }
