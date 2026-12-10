@@ -69,6 +69,12 @@ En Entrenar, «Sesión guiada» encadena los ejercicios del día: reloj para cal
 
 En la pestaña Partida se elige el juego: X01, Cricket (normal o cut-throat), Shanghái (1→7, 1→10 o 1→20), Burma Road o Killer (2 jugadores o más). Se marca dardo a dardo, tocando la diana o con botones, y la voz canta las jugadas y de quién es el turno. Cricket, Shanghái y Burma Road con un solo jugador cuentan como ejercicio, con sus niveles; con varios se guardan en «Últimos juegos». La lógica está en `games.js`: cada dardo se guarda como `número × 10 + multiplicador` y el estado se recalcula desde la lista de dardos, así que deshacer es quitar el último.
 
+## Tus dobles
+
+En X01 con double out, cuando te quedan 50 o menos y marcas tocando la diana, la partida pasa a marcarse dardo a dardo: la diana se acerca a la ruta sugerida y cada dardo tirado con un resto que se cierra de un dardo (≤40 par o 50) cuenta como intento a ese doble. Con el teclado se puede seguir marcando la tirada entera, pero entonces no se miden los dobles. Bob's 27 y el reloj de dobles también guardan los dardos y aciertos de cada doble (desde esta versión).
+
+En Stats, «Tus dobles» muestra el porcentaje por doble en partida y en entreno, y cuáles son tus mejores y peores. Cuando un doble lleva 12 dardos o más, `Checkout.personal()` ajusta su coste: las rutas de cierre que sugiere la app prefieren los dobles que de verdad metes.
+
 ## Rival CPU
 
 En la pestaña Partida, con X01, se puede jugar «Contra la CPU». El nivel es la media por tirada del bot (de 30 a 90); la app te sugiere el más cercano a tu media de las 5 últimas partidas y enseña tu balance (ganadas-perdidas) contra cada nivel. Cuando le ganas 3 de las 5 últimas a un nivel, te propone subir.

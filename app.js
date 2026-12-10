@@ -304,6 +304,8 @@ const DRILLS = {
         <div class="grid4">${[0, 1, 2, 3].map((n) => `<button class="${n ? 'primary' : 'danger'}" data-action="din" data-v="${n}">${n}</button>`).join('')}</div>`;
     },
     detail: (st) => (st.dead ? `caído en ronda ${st.r}` : `completado · ${pct(st.hits, st.r * 3)} dobles`),
+    // Para «Tus dobles»: 3 dardos a cada doble jugado.
+    dbl: (inp) => Object.fromEntries(inp.map((h, r) => [BOB[r].l, [3, h]])),
     say: (st, v) => (st.dead ? { text: `Eliminado con ${st.score} puntos`, pitch: 0.8, fx: 'bust' }
       : st.done ? { text: `¡Terminado! ${st.score} puntos`, pitch: 1.2, fx: 'win' }
       : [{ text: v ? `¡${st.score}!` : String(st.score), pitch: v >= 2 ? 1.25 : v ? 1.1 : 0.85, fx: v === 3 ? 'big' : v === 2 ? 'ton' : undefined }, spoken(st.target)]),
@@ -343,6 +345,12 @@ const DRILLS = {
   atc_d: {
     name: 'Reloj de dobles', sub: 'D1→D20→Bull', skill: 'Dobles',
     better: 'low', levels: [130, 100, 80, 60, 45], unit: 'dardos', ...atc('D'),
+    dbl(inp) {
+      const r = {};
+      let i = 0;
+      for (const h of inp) { const l = i < 20 ? 'D' + (i + 1) : 'Bull'; const x = (r[l] = r[l] || [0, 0]); x[0]++; if (h) { x[1]++; i++; } }
+      return r;
+    },
     how: 'Como el reloj, pero solo valen los dobles: D1, D2… D20 y Bull. Cuenta los dardos que necesitas.',
   },
   atc_t: {
@@ -668,9 +676,58 @@ function x01Finish(s, d, extra = {}) {
   say({ text: m.players.length === 1 ? `¡Juego! ${legDarts} dardos` : m.finished ? `¡Juego y partida! Gana ${name}` : `¡Juego! Leg para ${name}`, pitch: 1.3, rate: 0.9, fx: 'win' });
   render();
 }
+// ---------- Zona de cierre dardo a dardo ----------
+// Con 50 o menos se marca cada dardo en la diana: así se sabe a qué doble tirabas
+// y si entró (estadística de dobles). Los dardos van en m.pend hasta cerrar la tirada.
+const DART_ZONE = 50;
+const pendSum = (m) => sum((m.pend || []).map((d) => d.v));
+// Doble al que se tira con `rem`: solo si se puede cerrar con un dardo.
+const dblFor = (rem) => (rem === 50 ? 'Bull' : rem >= 2 && rem <= 40 && rem % 2 === 0 ? 'D' + rem / 2 : null);
+function dartZone(m) {
+  const pi = curPi(m);
+  return m.doubleOut && m.players[pi] !== CPU && boardMode() && (m.pend?.length || remaining(m, legOf(m), pi) <= DART_ZONE);
+}
+function x01Preview(h) {
+  const m = S.currentMatch, rem = remaining(m, legOf(m), curPi(m)) - pendSum(m), left = rem - h.v;
+  if (left === 0 && h.ring === 'D') return `${h.label} · ✔ ¡Cierre!`;
+  if (left < 0 || left === 1 || left === 0) return `${h.label} · ✘ Bust`;
+  return `${h.label} · quedan ${left}`;
+}
+function x01Dart(h, pos) {
+  const m = S.currentMatch;
+  if (!m || m.finished || cpuTurn()) return;
+  const leg = legOf(m), pi = curPi(m), rem0 = remaining(m, leg, pi);
+  const pend = (m.pend = m.pend || []);
+  const rem = rem0 - pendSum(m), t = dblFor(rem);
+  const left = rem - h.v, win = left === 0 && h.ring === 'D';
+  const bust = !win && (left < 0 || left === 1 || left === 0);
+  pend.push({ l: h.label, v: h.v, p: pos && [+pos[0].toFixed(4), +pos[1].toFixed(4)], t, hit: win });
+  if (!win && !bust && pend.length < 3) { save(); render(); return; }
+  const v = { darts: pend.map((d) => d.l), dbl: pend.filter((d) => d.t).map((d) => [d.t, d.hit ? 1 : 0]) };
+  const s = sum(pend.map((d) => d.v)), n = pend.length;
+  delete m.pend;
+  if (win) x01Finish(s, n, v);
+  else x01Push({ pi, s, bust, d: 3, rem: rem0, ...v });
+}
+function dartPanel(m) {
+  const pend = m.pend || [], rem = remaining(m, legOf(m), curPi(m)) - pendSum(m);
+  const route = Checkout.suggest(rem, 3 - pend.length);
+  const aim = route?.[0] ?? (rem > 40 ? 'T20' : '20');
+  const n = aim === 'Bull' || aim === '25' ? 25 : Number(aim.replace(/^[TD]/, ''));
+  const view = n === 25 ? [0, 0, 0.32] : [...Board.point(n, aim[0] === 'D' ? 0.84 : aim[0] === 'T' ? 0.6 : 0.7), 0.46];
+  return `<div class="row spread"><span class="muted small">Turno de <b>${esc(pname(m.players[curPi(m)]))}</b> · dardo a dardo</span><span style="color:var(--gold)">${route ? route.join(' · ') : 'Sin cierre: prepara'}</span></div>
+    ${slots(pend.map((d) => d.l))}
+    <div id="taplabel" class="muted">Toca donde ha caído el dardo</div>
+    <div class="boardwrap">${Board.svg(view, { darts: pend.map((d) => d.p).filter(Boolean), tap: true })}</div>
+    <div class="grid2" style="margin-top:6px"><button class="danger" data-action="x01miss">Fuera (0)</button><button data-action="inputmode" ${pend.length ? 'disabled' : ''}>⌨ Teclado</button></div>
+    <button class="block" style="margin-top:6px" data-action="x01undo">↶ Deshacer</button>
+    <p class="small muted" style="margin-top:6px">En zona de cierre se marca cada dardo para medir tus dobles (Stats → Tus dobles).</p>`;
+}
+
 function x01Undo() {
   const m = S.currentMatch;
   ui.cpu = null; // si la CPU estaba tirando, se cancela
+  if (m.pend?.length) { m.pend.pop(); save(); render(); return; }
   const popOne = () => {
     let leg = legOf(m);
     if (!leg.visits.length) {
@@ -728,7 +785,7 @@ function matchView() {
   const stats = m.players.map((pid) => x01Stats(pid, [m]));
   const untouched = matchUntouched(m);
   const cards = m.players.map((pid, pi) => {
-    const rem = remaining(m, leg, pi);
+    const rem = remaining(m, leg, pi) - (pi === cur ? pendSum(m) : 0);
     const co = Checkout.suggest(rem);
     const last = [...leg.visits].reverse().find((v) => v.pi === pi);
     return `<div class="pl ${pi === cur ? 'on' : ''}">
@@ -741,9 +798,10 @@ function matchView() {
   return `<div class="row spread"><span class="muted small">${m.start} · ${m.doubleOut ? 'Double out' : 'Straight out'} · Al mejor de ${m.legsToWin * 2 - 1} · Leg ${m.legs.length}</span>
       <span class="row">${voiceBtn()}<button class="ghost" data-action="matchexit">Menú</button></span></div>
     <div class="players">${cards}</div>
-    ${m.players[cur] === CPU ? cpuPanel(m) : `${keypad(`Turno de ${esc(pname(m.players[cur]))}`, [0, 26, 41, 45, 60, 81, 85, 100, 140, 180])}
+    ${m.players[cur] === CPU ? cpuPanel(m) : dartZone(m) ? dartPanel(m) : `${keypad(`Turno de ${esc(pname(m.players[cur]))}`, [0, 26, 41, 45, 60, 81, 85, 100, 140, 180])}
     <div class="grid2" style="margin-top:8px"><button data-action="x01undo">↶ Deshacer</button>
-      <button class="primary" data-action="kpq" data-v="${curRem}" ${curRem <= 170 ? '' : 'disabled'}>✔ Cierre (${curRem})</button></div>`}`;
+      <button class="primary" data-action="kpq" data-v="${curRem}" ${curRem <= 170 ? '' : 'disabled'}>✔ Cierre (${curRem})</button></div>
+    ${m.doubleOut && curRem <= DART_ZONE && !boardMode() ? toBoardBtn.replace('Marcar tocando la diana', 'Dardo a dardo (mide tus dobles)') : ''}`}`;
 }
 function cpuPanel(m) {
   const c = ui.cpu, shown = c ? c.r.darts.slice(0, c.shown) : [];
@@ -781,6 +839,7 @@ function startMatch(cfg) {
 function saveMatch() {
   const m = S.currentMatch;
   const humans = m.players.filter((pid) => pid !== CPU);
+  setTimeout(applyDoubles);
   const before = humans.map((pid) => levelState(x01Stats(pid, S.games).avgs, X01_LEVELS, 'high').lvl);
   S.games.push(m);
   S.currentMatch = null;
@@ -1052,6 +1111,62 @@ function setsCompareView(pid) {
     ${cards || '<p class="muted">Aún no hay sesiones guardadas con un juego de dardos seleccionado.</p>'}`;
 }
 
+// ---------- Tus dobles ----------
+// Por cada doble: dardos y aciertos en partida (zona de cierre dardo a dardo) y en
+// entrenamiento (Bob's 27 y reloj de dobles).
+const DOUBLES = Array.from({ length: 20 }, (_, i) => 'D' + (i + 1)).concat('Bull');
+const DBL_MIN = 12; // dardos mínimos para fiarse del porcentaje de un doble
+function doubleStats(pid) {
+  const r = {};
+  const add = (l, k, a, h) => {
+    l = l === 'D-Bull' ? 'Bull' : l;
+    const x = (r[l] = r[l] || { m: [0, 0], t: [0, 0] });
+    x[k][0] += a; x[k][1] += h;
+  };
+  for (const g of S.games) {
+    const pi = g.players.indexOf(pid);
+    if (pi < 0) continue;
+    for (const leg of g.legs) for (const v of leg.visits) if (v.pi === pi && v.dbl) for (const [l, h] of v.dbl) add(l, 'm', 1, h);
+  }
+  for (const d of S.drills) if (d.pid === pid && d.dbl) for (const [l, [a, h]] of Object.entries(d.dbl)) add(l, 't', a, h);
+  for (const x of Object.values(r)) { x.a = x.m[0] + x.t[0]; x.h = x.m[1] + x.t[1]; x.rate = x.a ? x.h / x.a : 0; }
+  return r;
+}
+// Las rutas de cierre se adaptan a tus dobles (los tuyos, no los de otros jugadores).
+function applyDoubles() {
+  const st = doubleStats(S.me), rates = {};
+  for (const [l, x] of Object.entries(st)) if (x.a >= DBL_MIN) rates[l] = x.rate;
+  Checkout.personal?.(rates);
+  return rates;
+}
+function doublesView(pid) {
+  const st = doubleStats(pid);
+  const tot = (k) => Object.values(st).reduce((a, x) => [a[0] + x[k][0], a[1] + x[k][1]], [0, 0]);
+  const m = tot('m'), t = tot('t');
+  if (!m[0] && !t[0]) {
+    return `<h2>Tus dobles</h2><p class="muted small">Aún no hay datos. Se miden en partida X01 cuando estás en zona de cierre (50 o menos) y marcas dardo a dardo en la diana, y en Bob's 27 y el reloj de dobles.</p>`;
+  }
+  const cell = ([a, h]) => (a ? `${pct(h, a)} <span class="muted">${h}/${a}</span>` : '<span class="muted">–</span>');
+  const rows = DOUBLES.filter((l) => st[l]).sort((a, b) => st[b].a - st[a].a).map((l) => {
+    const x = st[l], ok = x.a >= DBL_MIN;
+    return `<tr><td><b>${l}</b></td><td class="num">${cell(x.m)}</td><td class="num">${cell(x.t)}</td>
+      <td style="width:30%"><div class="bar" style="margin:0;opacity:${ok ? 1 : 0.45}"><i style="width:${Math.round(x.rate * 100)}%"></i></div></td></tr>`;
+  }).join('');
+  const solid = DOUBLES.filter((l) => st[l]?.a >= DBL_MIN).sort((a, b) => st[b].rate - st[a].rate);
+  const mean = solid.length ? sum(solid.map((l) => st[l].rate)) / solid.length : 0;
+  const best = solid.filter((l) => st[l].rate >= mean).slice(0, 3);
+  const worst = solid.length >= 3 ? solid.filter((l) => st[l].rate < mean).slice(-2).reverse() : [];
+  const advice = solid.length
+    ? `<p class="small">💪 Tus mejores: ${best.map((l) => `<b>${l}</b> ${pct(st[l].h, st[l].a)}`).join(', ')}.${worst.length ? ` Te cuestan: ${worst.map((l) => `<b>${l}</b> ${pct(st[l].h, st[l].a)}`).join(', ')}.` : ''}</p>
+       <p class="small muted">Las rutas de cierre que te sugiere la app ya tienen en cuenta tus dobles (solo los que llevan ${DBL_MIN} dardos o más).</p>`
+    : `<p class="small muted">Cuando un doble lleve ${DBL_MIN} dardos, empezará a contar para tus rutas de cierre. Mientras tanto, las rutas buscan los cómodos: D20, D16 y D8.</p>`;
+  return `<h2>Tus dobles</h2><div class="card">
+    <div class="stats">${`<div class="stat"><b>${pct(m[1], m[0])}</b><span>En partida (${m[0]} dardos)</span></div><div class="stat"><b>${pct(t[1], t[0])}</b><span>Entreno (${t[0]} dardos)</span></div><div class="stat"><b>${pct(m[1] + t[1], m[0] + t[0])}</b><span>Total</span></div>`}</div>
+    ${advice}
+    <table class="small"><tr><th>Doble</th><th class="num">Partida</th><th class="num">Entreno</th><th></th></tr>${rows}</table>
+    <p class="small muted" style="margin-top:6px">Partida: dardos tirados a un doble que cerraba. Entreno: Bob's 27 y reloj de dobles. Un profesional mete un 40 %; con media 40, un 15–20 % es normal.</p></div>`;
+}
+
 function statsView() {
   const pid = ui.pid;
   const r = x01Stats(pid, S.games);
@@ -1078,6 +1193,7 @@ function statsView() {
           <div class="bar"><i style="width:${Math.min(100, ls.progress * 100)}%"></i></div>${spark(r.avgs.slice(-30), ls.target)}</div>`;
       })()}`
       : '<p class="muted">Aún no hay partidas guardadas.</p>'}
+    ${doublesView(pid)}
     <h2>Entrenamiento</h2>${drills || '<p class="muted">Aún no hay ejercicios guardados.</p>'}
     ${heatView(pid)}
     ${setsCompareView(pid)}`;
@@ -1174,7 +1290,8 @@ const actions = {
       return r;
     }
     const before = drillSummary(c.key, c.pid).ls;
-    S.drills.push({ id: uid(), key: c.key, pid: c.pid, set: c.set ?? null, t: Date.now(), score: st.score, darts: c.inputs.length, pos: c.pos?.some(Boolean) ? c.pos.map((p) => p && [+p[0].toFixed(4), +p[1].toFixed(4)]) : undefined, cfg: { ...c.cfg, qs: undefined }, detail: DRILLS[c.key].detail?.(st), sec: DRILLS[c.key].timed && quizAvg(c.times) != null ? Math.round(quizAvg(c.times) * 10) / 10 : undefined });
+    S.drills.push({ id: uid(), key: c.key, pid: c.pid, set: c.set ?? null, t: Date.now(), score: st.score, darts: c.inputs.length, pos: c.pos?.some(Boolean) ? c.pos.map((p) => p && [+p[0].toFixed(4), +p[1].toFixed(4)]) : undefined, cfg: { ...c.cfg, qs: undefined }, detail: DRILLS[c.key].detail?.(st), sec: DRILLS[c.key].timed && quizAvg(c.times) != null ? Math.round(quizAvg(c.times) * 10) / 10 : undefined, dbl: DRILLS[c.key].dbl?.(c.inputs) });
+    applyDoubles();
     const inPlan = planOn(c.pid) && S.plan.keys[S.plan.i] === c.key;
     S.currentDrill = null; ui.screen = null; ui.tab = 'home'; save();
     const D = DRILLS[c.key], after = drillSummary(c.key, c.pid).ls;
@@ -1255,6 +1372,7 @@ const actions = {
   },
   x01fin: (d) => { x01Finish(Number(d.s), Number(d.d)); return false; },
   x01undo: () => { x01Undo(); return false; },
+  x01miss: () => { x01Dart({ label: 'Fuera', v: 0, ring: 'O', n: 0 }, null); return false; },
   matchexit: () => { ui.screen = null; ui.tab = 'match'; },
   matchdiscard: () => { if (confirm('¿Descartar la partida en curso? No se guardará.')) { S.currentMatch = null; save(); } },
   matchsave: () => { saveMatch(); },
@@ -1309,14 +1427,14 @@ function tapMove(e) {
   tapState.p = [pt.x, pt.y];
   const mark = tapState.svg.querySelector('#tapmark');
   mark.setAttribute('cx', pt.x); mark.setAttribute('cy', pt.y); mark.setAttribute('visibility', 'visible');
-  const D = DRILLS[S.currentDrill.key], h = Board.hitAt(pt.x, pt.y);
+  const h = Board.hitAt(pt.x, pt.y);
   const lab = $('#taplabel');
-  lab.textContent = D.preview(h, drillState());
+  lab.textContent = ui.screen === 'match' ? x01Preview(h) : DRILLS[S.currentDrill.key].preview(h, drillState());
   lab.classList.remove('muted');
 }
 document.addEventListener('pointerdown', (e) => {
   const svg = e.target.closest?.('svg[data-tap]');
-  if (!svg || !S.currentDrill) return;
+  if (!svg || !(ui.screen === 'match' ? S.currentMatch : S.currentDrill)) return;
   e.preventDefault();
   try { svg.setPointerCapture(e.pointerId); } catch (err) { /* sin captura */ }
   tapState = { svg };
@@ -1327,8 +1445,9 @@ document.addEventListener('pointerup', () => {
   if (!tapState) return;
   const p = tapState.p;
   tapState = null;
+  if (navigator.vibrate && p) navigator.vibrate(15);
+  if (p && ui.screen === 'match' && S.currentMatch) { x01Dart(Board.hitAt(p[0], p[1]), p); return; }
   if (!p || !S.currentDrill) return;
-  if (navigator.vibrate) navigator.vibrate(15);
   const D = DRILLS[S.currentDrill.key];
   drillInput(D.fromHit(Board.hitAt(p[0], p[1]), drillState()), p);
 });
@@ -1390,4 +1509,5 @@ document.addEventListener('keydown', (e) => {
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && ui.screen) { wakeLock = null; keepAwake(true); } });
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js');
+applyDoubles();
 render();
