@@ -182,3 +182,4 @@ button small { font-size: .55em; opacity: .75; margin-left: 2px; }
 .setsel { max-width: 62%; font: 600 .9rem/1.2 Figtree, sans-serif; color: var(--text); }
 .setrow { margin-top: 10px; }
 .setrow .bar { margin-top: 4px; }
+.pl .meta .setsel { max-width: 100%; padding: 4px 8px !important; font-size: .8rem; }

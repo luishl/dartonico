@@ -42,12 +42,14 @@ function activeSet(pid) {
   const id = S.activeSet[pid];
   return setsOf(pid).some((x) => x.id === id) ? id : null;
 }
-function setSelect(pid) {
+// ctx: dónde está el selector ('' = juego activo, 'drill' = ejercicio en curso, 'match' = jugador i de la partida).
+function setSelect(pid, cur = activeSet(pid), ctx = '', i = '') {
   const sets = setsOf(pid);
   if (!sets.length) return '';
-  const cur = activeSet(pid);
-  return `<select class="setsel" data-change="set" data-pid="${pid}"><option value="">🎯 Sin indicar</option>${sets.map((x) => `<option value="${x.id}" ${x.id === cur ? 'selected' : ''}>🎯 ${esc(x.name)}</option>`).join('')}</select>`;
+  return `<select class="setsel" data-change="set" data-pid="${pid}" data-ctx="${ctx}" data-i="${i}"><option value="">🎯 Sin indicar</option>${sets.map((x) => `<option value="${x.id}" ${x.id === cur ? 'selected' : ''}>🎯 ${esc(x.name)}</option>`).join('')}<option value="__new">＋ Añadir juego…</option></select>`;
 }
+// El juego solo se puede cambiar antes del primer dardo, para no mezclar datos de dos juegos.
+const matchUntouched = (m) => m.legs.length === 1 && !m.legs[0].visits.length;
 const pname = (id) => S.players.find((p) => p.id === id)?.name ?? '¿?';
 
 function spark(vals, target) {
@@ -382,6 +384,7 @@ function drillView() {
   const c = S.currentDrill, D = DRILLS[c.key], st = drillState();
   const head = `<div class="row spread"><div><h1 style="margin:0">${D.name}</h1><span class="muted small">${esc(pname(c.pid))}${c.set ? ' · 🎯 ' + esc(setName(c.set)) : ''} · ${D.skill}</span></div>
     <button class="ghost" data-action="drillquit">✕</button></div>
+    ${!c.inputs.length && setsOf(c.pid).length ? `<div class="row spread" style="margin-top:8px"><span class="muted small">Juegas con</span>${setSelect(c.pid, c.set ?? null, 'drill')}</div>` : ''}
     <details><summary>Cómo se juega</summary><p class="small">${D.how}</p></details>`;
   if (st.done) {
     const sm = drillSummary(c.key, c.pid);
@@ -486,6 +489,7 @@ function matchView() {
   if (m.finished) return matchSummary(m);
   const leg = legOf(m), cur = curPi(m);
   const stats = m.players.map((pid) => x01Stats(pid, [m]));
+  const untouched = matchUntouched(m);
   const cards = m.players.map((pid, pi) => {
     const rem = remaining(m, leg, pi);
     const co = Checkout.suggest(rem);
@@ -494,7 +498,7 @@ function matchView() {
       <div class="row spread"><span class="name">${pi === leg.starter ? '● ' : ''}${esc(pname(pid))}</span><span class="legs">${m.legsWon[pi]}</span></div>
       <div class="rem">${rem}</div>
       <div class="co">${co && m.doubleOut ? co.join(' ') : ''}</div>
-      <div class="meta">Media ${f1(stats[pi].avg)} · Últ. ${last ? (last.bust ? 'BUST' : last.s) : '–'}</div></div>`;
+      <div class="meta">${untouched && setsOf(pid).length ? setSelect(pid, m.sets?.[pi] ?? null, 'match', pi) : `Media ${f1(stats[pi].avg)} · Últ. ${last ? (last.bust ? 'BUST' : last.s) : '–'}`}</div></div>`;
   }).join('');
   const curRem = remaining(m, leg, cur);
   return `<div class="row spread"><span class="muted small">${m.start} · ${m.doubleOut ? 'Double out' : 'Straight out'} · Al mejor de ${m.legsToWin * 2 - 1} · Leg ${m.legs.length}</span>
@@ -871,7 +875,22 @@ document.addEventListener('click', (e) => {
 });
 document.addEventListener('change', (e) => {
   if (e.target.dataset.change === 'pid') { ui.pid = e.target.value; render(); }
-  if (e.target.dataset.change === 'set') { S.activeSet[e.target.dataset.pid] = e.target.value || null; save(); render(); }
+  if (e.target.dataset.change === 'set') {
+    const { pid, ctx, i } = e.target.dataset;
+    let v = e.target.value || null;
+    if (v === '__new') {
+      const n = askName(`Nombre del juego de dardos de ${pname(pid)} (p. ej. «Tungsteno 22 g»)`);
+      if (!n) { render(); return; }
+      const x = { id: uid(), pid, name: n, t: Date.now() };
+      S.sets.push(x);
+      v = x.id;
+    }
+    S.activeSet[pid] = v;
+    const c = S.currentDrill, m = S.currentMatch;
+    if (ctx === 'drill' && c && !c.inputs.length) c.set = v;
+    if (ctx === 'match' && m && matchUntouched(m)) { m.sets = m.sets || m.players.map(() => null); m.sets[Number(i)] = v; }
+    save(); render();
+  }
   if (e.target.id === 'importFile' && e.target.files[0]) {
     e.target.files[0].text().then((txt) => {
       try {
