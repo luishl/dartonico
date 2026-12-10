@@ -105,17 +105,17 @@ const BOB = Array.from({ length: 20 }, (_, i) => ({ l: 'D' + (i + 1), v: 2 * (i 
 const DRILLS = {
   atc_s: {
     name: 'Alrededor del reloj', sub: 'Sencillos 1→20→Bull', skill: 'Precisión / calentamiento',
-    better: 'low', target: 50, unit: 'dardos', ...atc('S'),
+    better: 'low', levels: [50, 45, 40, 35, 30], unit: 'dardos', ...atc('S'),
     how: 'Ve del 1 al 20 y termina en el Bull. Vale cualquier parte del número (sencillo, doble o triple). Marca cada dardo como acierto o fallo; cuenta cuántos dardos necesitas.',
   },
   atc_b: {
     name: 'Reloj con premio', sub: '1→20→Bull · el doble salta 1, el triple salta 2', skill: 'Precisión / triples',
-    better: 'low', target: 40, unit: 'dardos', ...atc('B'),
+    better: 'low', levels: [40, 35, 30, 25], unit: 'dardos', ...atc('B'),
     how: 'Como el reloj, pero apuntando al triple: un sencillo avanza 1 número, un doble avanza 2 y un triple avanza 3 (salta dos números). Al final, Bull. Úsalo cuando el reloj normal te salga por debajo de 50 dardos; no sustituye al normal como calentamiento.',
   },
   p20: {
     name: 'Puntos al 20', sub: '30 dardos al T20', skill: 'Scoring / agrupación',
-    better: 'high', target: 450, unit: 'pts',
+    better: 'high', levels: [450, 500, 550, 600, 660], unit: 'pts',
     how: 'Apunta siempre al T20 durante 10 tiradas (30 dardos) y anota dónde cae cada dardo. Los botones están colocados como en la diana: 5 a la izquierda, 20 en el centro, 1 a la derecha. Cualquier otro número cuenta como Fuera (0): el objetivo es que el grupo no se salga del 20. 450 puntos equivalen a una media de 45 por tirada.',
     compute(inp) {
       const total = sum(inp), n = inp.length;
@@ -138,7 +138,7 @@ const DRILLS = {
   },
   bob27: {
     name: "Bob's 27", sub: 'Dobles D1→D20→Bull', skill: 'Dobles',
-    better: 'high', target: 100, unit: 'pts',
+    better: 'high', levels: [100, 200, 350, 500, 700], unit: 'pts',
     how: 'Empiezas con 27 puntos. Tiras 3 dardos a cada doble (D1, D2… D20, Bull). Cada acierto suma el valor del doble; si fallas los 3, restas el valor del doble. Si llegas a 0 o menos, se acaba.',
     compute(inp) {
       let s = 27, r = 0, dead = false;
@@ -159,7 +159,7 @@ const DRILLS = {
   },
   ladder: {
     name: 'Escalera de cierres', sub: 'Desde 41, 9 dardos por cierre', skill: 'Cierres',
-    better: 'high', target: 55, unit: 'máx.', keypad: true, cfg: { start: 41, attempts: 10 },
+    better: 'high', levels: [55, 65, 80, 100], unit: 'máx.', keypad: true, cfg: { start: 41, attempts: 10 },
     how: 'Tienes 3 tiradas (9 dardos) para cerrar el número con doble. Si cierras, subes uno; si no, bajas uno (mínimo 41). 10 intentos. Puntuación: el cierre más alto conseguido.',
     compute(inp, cfg) {
       let target = cfg.start, rem = target, visits = 0, attempt = 0, ok = 0, best = 0;
@@ -188,17 +188,17 @@ const DRILLS = {
   },
   atc_d: {
     name: 'Reloj de dobles', sub: 'D1→D20→Bull', skill: 'Dobles',
-    better: 'low', target: 130, unit: 'dardos', ...atc('D'),
+    better: 'low', levels: [130, 100, 80, 60, 45], unit: 'dardos', ...atc('D'),
     how: 'Como el reloj, pero solo valen los dobles: D1, D2… D20 y Bull. Cuenta los dardos que necesitas.',
   },
   atc_t: {
     name: 'Reloj de triples', sub: 'T1→T20', skill: 'Precisión',
-    better: 'low', target: 150, unit: 'dardos', ...atc('T'),
+    better: 'low', levels: [150, 120, 90, 70], unit: 'dardos', ...atc('T'),
     how: 'Del T1 al T20, solo valen los triples. Más difícil: úsalo cuando el reloj normal te salga por debajo de 45 dardos.',
   },
   quiz: {
     name: 'Quiz de cierres', sub: '20 preguntas · sin diana', skill: 'Sin diana',
-    better: 'high', target: 18, unit: 'aciertos',
+    better: 'high', levels: [18, 19, 20], unit: 'aciertos',
     how: 'Para practicar sin diana: sale una puntuación y eliges el mejor cierre entre 4 opciones. Las incorrectas no suman bien, no terminan en doble o gastan más dardos de los necesarios. Las rutas buenas preparan con sencillos cuando se puede y buscan dobles «cómodos» (D20, D16, D8): si caes en el sencillo, te sigue quedando doble.',
     init: () => ({ qs: Array.from({ length: 20 }, quizQuestion) }),
     compute(inp, cfg) {
@@ -288,13 +288,41 @@ function quizQuestion() {
 function drillHistory(key, pid) {
   return S.drills.filter((d) => d.key === key && d.pid === pid).sort((a, b) => a.t - b.t);
 }
+// Objetivos por niveles: se sube de nivel cuando la media de las 5 últimas sesiones
+// jugadas EN ESE NIVEL alcanza su objetivo. Se calcula siempre desde el historial,
+// así que no hay estado que se pueda desincronizar (y funciona al importar datos).
+const LEVEL_WINDOW = 5;
+const X01_LEVELS = [45, 50, 55, 60, 70];
+function levelState(scores, levels, better) {
+  const meets = (v, t) => (better === 'high' ? v >= t : v <= t);
+  let lvl = 0, win = [];
+  const ups = []; // índice de la sesión en la que se subió cada nivel
+  scores.forEach((s, i) => {
+    win.push(s);
+    const last = win.slice(-LEVEL_WINDOW);
+    if (lvl < levels.length && last.length >= LEVEL_WINDOW && meets(sum(last) / last.length, levels[lvl])) {
+      lvl++; win = []; ups.push(i);
+    }
+  });
+  const max = lvl >= levels.length;
+  const target = levels[Math.min(lvl, levels.length - 1)];
+  const recent = win.slice(-LEVEL_WINDOW);
+  const avg = recent.length ? sum(recent) / recent.length : null;
+  let progress = 0;
+  if (max) progress = 1;
+  else if (avg != null) progress = better === 'high' ? Math.max(0, avg) / target : target / Math.max(avg, 1);
+  return { level: Math.min(lvl + 1, levels.length), lvl, max, target, total: levels.length, winN: win.length, avg, progress: Math.min(progress, 1), ups };
+}
+const cmp = (D) => (D.better === 'high' ? '≥' : '≤');
+function levelLabel(ls) { return ls.max ? `Nivel máx. (${ls.total})` : `Nivel ${ls.level}/${ls.total}`; }
+
 function drillSummary(key, pid) {
   const D = DRILLS[key], list = drillHistory(key, pid), sc = list.map((d) => d.score);
-  if (!sc.length) return { n: 0, list, sc, progress: 0 };
+  const ls = levelState(sc, D.levels, D.better);
+  if (!sc.length) return { n: 0, list, sc, ls, target: ls.target, progress: 0 };
   const best = D.better === 'high' ? Math.max(...sc) : Math.min(...sc);
   const last5 = sc.slice(-5), avg5 = sum(last5) / last5.length;
-  const progress = D.better === 'high' ? Math.max(0, avg5) / D.target : D.target / avg5;
-  return { n: sc.length, list, sc, last: sc[sc.length - 1], best, avg5, progress: Math.min(progress, 1.5) };
+  return { n: sc.length, list, sc, ls, target: ls.target, last: sc[sc.length - 1], best, avg5, progress: ls.max ? 1.5 : ls.progress };
 }
 
 // ---------- Teclado numérico (X01 y escalera) ----------
@@ -347,7 +375,7 @@ function drillView() {
     return `${head}${D.feedback ? D.feedback(st) : ''}<div class="card" style="text-align:center">
       <p class="muted">Resultado</p><div class="big-target">${st.score}</div><p>${D.unit} · ${D.detail ? D.detail(st) : ''}</p>
       <p>${!sm.n ? '¡Primera marca registrada!' : better ? '🔥 ¡Nuevo récord!' : `Récord: ${sm.best} · Media últimas 5: ${f1(sm.avg5)}`}</p>
-      <p class="muted small">Objetivo nivel siguiente: ${D.better === 'high' ? '≥' : '≤'} ${D.target} ${D.unit}</p></div>
+      <p class="muted small">${levelLabel(sm.ls)} · objetivo ${cmp(D)} ${sm.target} ${D.unit} de media en ${LEVEL_WINDOW} sesiones (llevas ${Math.min(sm.ls.winN, LEVEL_WINDOW)} en este nivel)</p></div>
       <div class="grid2"><button data-action="dundo">Deshacer último</button><button class="primary" data-action="drillsave">Guardar</button></div>`;
   }
   return `${head}<div style="margin-top:8px">${D.render(st)}</div>
@@ -487,11 +515,19 @@ function startMatch(cfg) {
 }
 function saveMatch() {
   const m = S.currentMatch;
+  const before = m.players.map((pid) => levelState(x01Stats(pid, S.games).avgs, X01_LEVELS, 'high').lvl);
   S.games.push(m);
   S.currentMatch = null;
   ui.screen = null;
   ui.tab = 'match';
   save();
+  const ups = m.players.filter((pid, i) => levelState(x01Stats(pid, S.games).avgs, X01_LEVELS, 'high').lvl > before[i]);
+  if (ups.length) {
+    modal(`<h3>🏆 ¡Subida de nivel!</h3>${ups.map((pid) => {
+      const ls = levelState(x01Stats(pid, S.games).avgs, X01_LEVELS, 'high');
+      return `<p><b>${esc(pname(pid))}</b>: ${ls.max ? 'nivel máximo de media alcanzado' : `nivel ${ls.level}, nuevo objetivo de media ≥ ${ls.target}`}.</p>`;
+    }).join('')}<button class="primary block" data-action="close">¡Vamos!</button>`);
+  }
   return m;
 }
 
@@ -518,7 +554,9 @@ function homeView() {
     ? `<div class="card tap" data-action="resume" data-s="drill"><b>▶ Continuar: ${DRILLS[S.currentDrill.key].name}</b></div>` : '';
   const f = focusDrill(pid);
   const fD = DRILLS[f.k];
-  const why = f.sm.n ? `Tu media reciente (${f1(f.sm.avg5)}) es la más lejana a su objetivo (${fD.target}).` : 'Aún no tienes marca: haz uno para medir tu punto de partida.';
+  const why = !f.sm.n ? 'Aún no tienes marca: haz uno para medir tu punto de partida.'
+    : f.sm.ls.avg == null ? `Acabas de subir al ${levelLabel(f.sm.ls).toLowerCase()}: haz sesiones para medirte con el nuevo objetivo (${f.sm.target}).`
+    : `${levelLabel(f.sm.ls)}: tu media en este nivel (${f1(f.sm.ls.avg)}) es la más lejana a su objetivo (${f.sm.target}).`;
   const cards = Object.entries(DRILLS).map(([k, D]) => {
     const sm = drillSummary(k, pid);
     const reached = sm.n && sm.progress >= 1;
@@ -526,7 +564,7 @@ function homeView() {
       <div class="row spread"><h3>${D.name}</h3><span class="tag ${reached ? 'ok' : sm.n ? 'warn' : ''}">${D.skill}</span></div>
       <div class="muted small">${D.sub}</div>
       <div class="row spread small" style="margin-top:6px"><span>${sm.n ? `Últ. <b>${sm.last}</b> · Récord <b>${sm.best}</b> · ${sm.n} sesiones` : 'Sin datos'}</span>
-      <span class="muted">Obj. ${D.better === 'high' ? '≥' : '≤'}${D.target}</span></div>
+      <span class="muted">${sm.n ? (sm.ls.max ? 'Nv. máx.' : `Nv. ${sm.ls.level}`) + ' · ' : ''}Obj. ${cmp(D)}${sm.target}</span></div>
       ${sm.n ? `<div class="bar"><i style="width:${Math.min(100, sm.progress * 100)}%"></i></div>` : ''}</div>`;
   }).join('');
   return `<div class="row spread"><h1>Entrenar</h1>${playerSelect('pid', pid)}</div>
@@ -542,7 +580,7 @@ function homeView() {
         <li><b>10′ Escalera de cierres</b> — aprender rutas de cierre bajo presión.</li>
         <li><b>1 vez/semana: 501 en solitario</b> (pestaña Partida con un jugador) para medir tu media real.</li>
       </ul>
-      <p class="small muted">Regla: cambia de ejercicio cuando superes su objetivo en la media de tus últimas 5 sesiones (la barra verde llega al final). Pasa entonces al reloj de dobles y al de triples.</p>
+      <p class="small muted">Los objetivos suben solos: cuando la media de 5 sesiones en un nivel lo alcanza, pasas al siguiente y el objetivo se endurece. Cuando domines el reloj normal y Bob's 27, añade el reloj de dobles, el de triples y el reloj con premio.</p>
     </details>
     <h2>Ejercicios</h2>${cards}`;
 }
@@ -580,8 +618,10 @@ function statsView() {
     const sm = drillSummary(k, pid);
     if (!sm.n) return '';
     return `<div class="card"><div class="row spread"><h3>${D.name}</h3><span class="muted small">${sm.n} sesiones</span></div>
-      <div class="row spread small"><span>Últ. <b>${sm.last}</b></span><span>Récord <b>${sm.best}</b></span><span>Media 5 <b>${f1(sm.avg5)}</b></span><span class="muted">Obj. ${D.target}</span></div>
-      ${spark(sm.sc.slice(-30), D.target)}</div>`;
+      <div class="row spread small"><span>Últ. <b>${sm.last}</b></span><span>Récord <b>${sm.best}</b></span><span>Media 5 <b>${f1(sm.avg5)}</b></span></div>
+      <div class="row spread small" style="margin-top:4px"><span class="tag ${sm.ls.max ? 'ok' : 'warn'}">${levelLabel(sm.ls)}</span><span class="muted">Obj. ${cmp(D)}${sm.target} · ${Math.min(sm.ls.winN, LEVEL_WINDOW)}/${LEVEL_WINDOW} sesiones</span></div>
+      <div class="bar"><i style="width:${Math.min(100, sm.ls.progress * 100)}%"></i></div>
+      ${spark(sm.sc.slice(-30), sm.target)}</div>`;
   }).join('');
   return `<div class="row spread"><h1>Estadísticas</h1>${playerSelect('pid', pid)}</div>
     <h2>Partidas X01</h2>
@@ -590,7 +630,11 @@ function statsView() {
       ${s(`${r.legsWon}/${r.legs}`, 'Legs ganados')}${s(pct(r.co, r.coOpp), 'Cierre (≤50)')}${s(r.hiCo || '–', 'Cierre máx.')}
       ${s(r.bestLeg ?? '–', 'Mejor leg (dardos)')}${s(r.high, 'Tirada máx.')}${s(`${r.t60}/${r.t100}`, '60+ / 100+')}
       ${s(r.t140, '140+')}${s(r.t180, '180')}${s(r.darts, 'Dardos')}</div>
-      ${r.avgs.length > 1 ? `<div class="card" style="margin-top:8px"><span class="muted small">Media por partida (objetivo 45)</span>${spark(r.avgs.slice(-30), 45)}</div>` : ''}`
+      ${(() => {
+        const ls = levelState(r.avgs, X01_LEVELS, 'high');
+        return `<div class="card" style="margin-top:8px"><div class="row spread small"><span class="tag ${ls.max ? 'ok' : 'warn'}">${levelLabel(ls)}</span><span class="muted">Objetivo de media ≥${ls.target} · ${Math.min(ls.winN, LEVEL_WINDOW)}/${LEVEL_WINDOW} partidas</span></div>
+          <div class="bar"><i style="width:${Math.min(100, ls.progress * 100)}%"></i></div>${spark(r.avgs.slice(-30), ls.target)}</div>`;
+      })()}`
       : '<p class="muted">Aún no hay partidas guardadas.</p>'}
     <h2>Entrenamiento</h2>${drills || '<p class="muted">Aún no hay ejercicios guardados.</p>'}`;
 }
@@ -657,8 +701,15 @@ const actions = {
   },
   drillsave: () => {
     const c = S.currentDrill, st = drillState();
+    const before = drillSummary(c.key, c.pid).ls;
     S.drills.push({ id: uid(), key: c.key, pid: c.pid, t: Date.now(), score: st.score, darts: c.inputs.length, cfg: { ...c.cfg, qs: undefined }, detail: DRILLS[c.key].detail?.(st) });
     S.currentDrill = null; ui.screen = null; ui.tab = 'home'; save();
+    const D = DRILLS[c.key], after = drillSummary(c.key, c.pid).ls;
+    if (after.lvl > before.lvl) {
+      modal(`<h3>🏆 ¡Subes de nivel!</h3><p><b>${D.name}</b>: ${after.max ? 'has completado todos los niveles. ¡Ejercicio dominado!' : `ahora estás en el nivel ${after.level} de ${after.total}.`}</p>
+        <p class="muted">${after.max ? 'Dale más tiempo a los ejercicios donde vas más flojo.' : `Nuevo objetivo: ${cmp(D)} ${after.target} ${D.unit} de media en ${LEVEL_WINDOW} sesiones.`}</p>
+        <button class="primary block" data-action="close">¡Vamos!</button>`);
+    }
   },
   // teclado
   kp: (d) => { if (ui.kp.length < 3) ui.kp = (ui.kp === '0' ? '' : ui.kp) + d.v; const el = $('#kpv'); if (el) el.textContent = ui.kp; return false; },

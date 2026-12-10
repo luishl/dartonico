@@ -43,4 +43,5 @@ Funciona sin conexión una vez instalada. Al cambiar archivos, sube la versión 
 | Reloj de triples | Precisión | ≤ 150 dardos |
 | Quiz de cierres (sin diana) | Rutas de cierre | ≥ 18/20 aciertos |
 
-Los objetivos están en `DRILLS` dentro de `app.js`; súbelos a medida que mejores.
+Los objetivos de la tabla son el **nivel 1**. Suben solos: cuando la media de 5 sesiones jugadas en un nivel alcanza su objetivo, se pasa al siguiente (los niveles están en `levels` de cada ejercicio en `DRILLS`, `app.js`). La media en partidas X01 tiene sus propios niveles: 45 → 50 → 55 → 60 → 70.
+El nivel se calcula siempre a partir del historial guardado, así que se conserva al exportar e importar datos.
