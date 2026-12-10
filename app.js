@@ -375,7 +375,10 @@ const DRILLS = {
   },
 };
 
-Object.assign(DRILLS, GAMES); // Cricket, Shanghái, Burma Road, Killer (games.js)
+Object.assign(DRILLS, TRAINING, GAMES); // training.js y games.js
+// Orden en Entrenar: agrupados por lo que trabajan.
+['atc_s', 'atc_b', 'p20', 'p19', 'first9', 'bob27', 'atc_d', 'ladder', 'catch40', 'jdc', 'atc_t', 'cricket', 'shanghai', 'burma', 'quiz', 'killer']
+  .forEach((k) => { const D = DRILLS[k]; delete DRILLS[k]; DRILLS[k] = D; });
 
 // ---------- Quiz de cierres ----------
 const SEGMENTS = Array.from({ length: 20 }, (_, i) => [String(i + 1), 'D' + (i + 1), 'T' + (i + 1)]).flat().concat('25', 'Bull');
@@ -717,7 +720,7 @@ function playerSelect(action, current) {
 
 function focusDrill(pid) {
   // El ejercicio más flojo respecto a su objetivo (o sin medir aún) es el foco.
-  const order = ['p20', 'bob27', 'ladder', 'atc_s', 'atc_d'];
+  const order = ['p20', 'first9', 'bob27', 'catch40', 'ladder', 'atc_s', 'atc_d'];
   let pick = null;
   for (const k of order) {
     const sm = drillSummary(k, pid);
@@ -759,6 +762,8 @@ function homeView() {
         <li><b>10′ Puntos al 20 ×2</b> — a tu nivel, el mayor salto de media viene de agrupar en el 20 (y no irte al 1/5).</li>
         <li><b>10′ Bob's 27</b> — dobles; es lo que te hace ganar legs.</li>
         <li><b>10′ Escalera de cierres</b> — aprender rutas de cierre bajo presión.</li>
+        <li><b>Cuando la escalera pase de 60:</b> cámbiala por Catch 40, que practica los cierres de 61 a 100.</li>
+        <li><b>Para medirte (1 vez por semana):</b> JDC Challenge, que mezcla puntuación y dobles; y Primeros 9 para ver tu media de arranque.</li>
         <li><b>Para variar:</b> Cricket o Shanghái en solitario en lugar del reloj, y Burma Road en lugar de un Puntos al 20.</li>
         <li><b>1 vez/semana: 501 en solitario</b> (pestaña Partida con un jugador) para medir tu media real.</li>
       </ul>

@@ -28,6 +28,7 @@ Funciona sin conexión una vez instalada. Al cambiar archivos, sube la versión 
 - `app.js` — estado, ejercicios, marcador X01, estadísticas y vistas.
 - `checkout.js` — calculadora de cierres (double out).
 - `board.js` — diana táctil: geometría real (mm) y dibujo SVG.
+- `training.js` — Puntos al 19, Primeros 9, Catch 40 y JDC Challenge.
 - `games.js` — Cricket, Shanghái, Burma Road y Killer (solo o con amigos).
 - `sw.js` — service worker (offline).
 - `manifest.webmanifest`, `icons/` — instalación como app.
@@ -44,6 +45,10 @@ Funciona sin conexión una vez instalada. Al cambiar archivos, sube la versión 
 | Reloj de dobles | Dobles | ≤ 130 dardos |
 | Reloj de triples | Precisión | ≤ 150 dardos |
 | Quiz de cierres (sin diana) | Rutas de cierre | ≥ 18/20 aciertos |
+| Puntos al 19 (30 dardos) | Scoring / plan B | ≥ 430 pts |
+| Primeros 9 (5 series) | Scoring de arranque | ≥ 40 de media |
+| Catch 40 (61→100, 6 dardos) | Cierres de 61 a 100 | ≥ 25 pts |
+| JDC Challenge | Puntuación y dobles | ≥ 330 pts |
 | Cricket en solitario | Triples 15–20 y Bull | ≤ 80 dardos para cerrarlo todo |
 | Shanghái 1→20 | Precisión / triples | ≥ 170 pts |
 | Burma Road | Constancia (fallar te deja en la mitad) | ≥ 90 pts |
