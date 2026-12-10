@@ -156,3 +156,24 @@ ul.tips li::marker { color: var(--red); }
 .quiz-fb { text-align: center; margin: 8px 0 0; padding: 8px; border-radius: var(--radius); }
 .quiz-fb.ok { background: rgba(52, 110, 74, .35); color: var(--green-text); }
 .quiz-fb.ko { background: rgba(217, 31, 17, .18); color: #ffb4ab; }
+
+/* Respuesta táctil */
+button { transition: transform .06s ease-out, filter .06s; user-select: none; -webkit-user-select: none; }
+button.pressed { transform: scale(.94); filter: brightness(1.5); }
+.big-target { animation: pop .2s ease-out; }
+@keyframes pop { from { transform: scale(1.15); } to { transform: scale(1); } }
+button small { font-size: .55em; opacity: .75; margin-left: 2px; }
+
+/* Casillas de los 3 dardos de la tirada */
+.slots { display: flex; justify-content: center; gap: 8px; margin: 6px 0 4px; }
+.slots span {
+  width: 68px; height: 42px; display: flex; align-items: center; justify-content: center;
+  border: 2px dashed var(--line); border-radius: var(--radius); font: 400 1.6rem/1 var(--display); letter-spacing: .04em;
+}
+.slots span.on { border-style: solid; border-color: var(--red); background: var(--panel2); }
+.slots span.new { animation: pop .25s ease-out; }
+.slots.full span.on { border-color: var(--green); }
+
+/* Puntos al 20: botonera con la forma de la diana (5 · 20 · 1) */
+.board3 { display: grid; grid-template-columns: 1fr 1.3fr 1fr; gap: 6px; }
+.board3 button { min-height: 60px; font: 400 1.7rem/1 var(--display); letter-spacing: .04em; }

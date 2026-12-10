@@ -35,6 +35,7 @@ Funciona sin conexión una vez instalada. Al cambiar archivos, sube la versión 
 | Ejercicio | Trabaja | Objetivo (paso de media ~38 a ~45) |
 |---|---|---|
 | Alrededor del reloj | Precisión / calentamiento | ≤ 50 dardos |
+| Reloj con premio (D salta 1, T salta 2) | Precisión / triples | ≤ 40 dardos |
 | Puntos al 20 (30 dardos) | Scoring / agrupación | ≥ 450 pts |
 | Bob's 27 | Dobles | ≥ 100 pts |
 | Escalera de cierres | Cierres | llegar a 55 |

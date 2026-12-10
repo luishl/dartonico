@@ -57,26 +57,49 @@ function closeModal() { const m = $('#modal'); m.hidden = true; m.innerHTML = ''
 // Cada ejercicio guarda una lista de entradas (inputs) y compute() deriva el estado:
 // así deshacer es simplemente quitar la última entrada.
 
+// Dardos de la tirada en curso; tras el 3.º se sigue mostrando la tirada completa
+// hasta que empieza la siguiente, para confirmar que el último toque contó.
+function visitOf(arr) {
+  const k = arr.length;
+  if (!k) return [];
+  return arr.slice(k % 3 === 0 ? k - 3 : k - (k % 3));
+}
+function slots(labels) {
+  return `<div class="slots ${labels.length === 3 ? 'full' : ''}">${[0, 1, 2].map((i) => `<span class="${labels[i] != null ? 'on' : ''}${i === labels.length - 1 ? ' new' : ''}">${labels[i] ?? ''}</span>`).join('')}</div>`;
+}
+
+// mode: S (sencillos), D (dobles), T (triples) o B (con premio: S avanza 1, D 2, T 3).
 function atc(mode) {
-  const targets = Array.from({ length: 20 }, (_, i) => (mode === 'S' ? '' : mode) + (i + 1));
-  if (mode === 'S') targets.push('Bull');
+  const targets = Array.from({ length: 20 }, (_, i) => (mode === 'D' || mode === 'T' ? mode : '') + (i + 1));
+  if (mode === 'S' || mode === 'B') targets.push('Bull');
   if (mode === 'D') targets.push('D-Bull');
+  const label = (h) => (mode === 'B' ? ['✘', 'S', 'D', 'T'][h] : h ? '✔' : '✘');
   return {
     compute(inp) {
       let i = 0;
-      for (const h of inp) if (h) i++;
-      const hits = i;
-      return { done: i >= targets.length, score: inp.length, i, darts: inp.length, hits, target: targets[i], total: targets.length };
+      for (const h of inp) {
+        if (!h) continue;
+        i = mode === 'B' && i < 20 ? Math.min(i + h, 20) : i + 1;
+      }
+      const hits = inp.filter((h) => h > 0).length;
+      return { done: i >= targets.length, score: inp.length, i, darts: inp.length, hits, target: targets[i], total: targets.length, visit: visitOf(inp).map(label) };
     },
     render(st) {
+      const b = (v, l, c = '') => `<button class="${c}" data-action="din" data-v="${v}">${l}</button>`;
+      let btns;
+      if (mode !== 'B') btns = `<div class="grid2">${b(0, 'Fallo', 'danger')}${b(1, 'Acierto', 'primary')}</div>`;
+      else if (st.i < 20) btns = `<div class="grid4">${b(0, 'Fallo', 'danger')}${b(1, 'S<small>+1</small>')}${b(2, 'D<small>+2</small>', 'primary')}${b(3, 'T<small>+3</small>', 'primary')}</div>`;
+      else btns = `<div class="grid3">${b(0, 'Fallo', 'danger')}${b(1, '25', 'primary')}${b(2, 'Bull', 'primary')}</div>`;
       return `<div class="big-target">${st.target}</div>
-        <p class="muted" style="text-align:center">Objetivo ${st.i + 1}/${st.total} · Dardo ${st.darts + 1} (${(st.darts % 3) + 1}º de la tirada)<br>Acierto ${pct(st.hits, st.darts)} · ${st.darts} dardos</p>
-        <div class="grid2"><button class="danger" data-action="din" data-v="0">Fallo</button><button class="primary" data-action="din" data-v="1">Acierto</button></div>`;
+        ${slots(st.visit)}
+        <p class="muted" style="text-align:center">Objetivo ${st.i + 1}/${st.total} · ${st.darts} dardos · Acierto ${pct(st.hits, st.darts)}</p>
+        ${btns}`;
     },
     detail: (st) => `${pct(st.hits, st.darts)} de acierto`,
   };
 }
 
+const P20_LABEL = { 0: '✘', 1: '1', 2: 'D1', 3: 'T1', 5: '5', 10: 'D5', 15: 'T5', 20: '20', 40: 'D20', 60: 'T20' };
 const BOB = Array.from({ length: 20 }, (_, i) => ({ l: 'D' + (i + 1), v: 2 * (i + 1) })).concat({ l: 'D-Bull', v: 50 });
 
 const DRILLS = {
@@ -85,21 +108,33 @@ const DRILLS = {
     better: 'low', target: 50, unit: 'dardos', ...atc('S'),
     how: 'Ve del 1 al 20 y termina en el Bull. Vale cualquier parte del número (sencillo, doble o triple). Marca cada dardo como acierto o fallo; cuenta cuántos dardos necesitas.',
   },
+  atc_b: {
+    name: 'Reloj con premio', sub: '1→20→Bull · el doble salta 1, el triple salta 2', skill: 'Precisión / triples',
+    better: 'low', target: 40, unit: 'dardos', ...atc('B'),
+    how: 'Como el reloj, pero apuntando al triple: un sencillo avanza 1 número, un doble avanza 2 y un triple avanza 3 (salta dos números). Al final, Bull. Úsalo cuando el reloj normal te salga por debajo de 50 dardos; no sustituye al normal como calentamiento.',
+  },
   p20: {
     name: 'Puntos al 20', sub: '30 dardos al T20', skill: 'Scoring / agrupación',
     better: 'high', target: 450, unit: 'pts',
-    how: 'Apunta siempre al T20 durante 10 tiradas (30 dardos). Anota dónde cae cada dardo. 450 puntos equivalen a una media de 45 por tirada.',
+    how: 'Apunta siempre al T20 durante 10 tiradas (30 dardos) y anota dónde cae cada dardo. Los botones están colocados como en la diana: 5 a la izquierda, 20 en el centro, 1 a la derecha. Cualquier otro número cuenta como Fuera (0): el objetivo es que el grupo no se salga del 20. 450 puntos equivalen a una media de 45 por tirada.',
     compute(inp) {
       const total = sum(inp), n = inp.length;
-      return { done: n >= 30, score: total, n, t20: inp.filter((v) => v === 60).length, avg: n ? (total / n) * 3 : 0, visit: inp.slice(n - (n % 3)) };
+      const in20 = inp.filter((v) => v === 20 || v === 40 || v === 60).length;
+      return { done: n >= 30, score: total, n, in20, t20: inp.filter((v) => v === 60).length, avg: n ? (total / n) * 3 : 0, visit: visitOf(inp).map((v) => P20_LABEL[v]) };
     },
     render(st) {
       const b = (v, l, c = '') => `<button class="${c}" data-action="din" data-v="${v}">${l}</button>`;
       return `<div class="big-target">${st.score}</div>
-        <p class="muted" style="text-align:center">Dardo ${st.n + 1}/30 · Media ${f1(st.avg)} · T20: ${st.t20}<br>Tirada actual: ${st.visit.join(' + ') || '—'}</p>
-        <div class="grid3">${b(0, 'Fuera', 'danger')}${b(1, '1')}${b(5, '5')}${b(20, 'S20')}${b(40, 'D20')}${b(60, 'T20', 'primary')}</div>`;
+        ${slots(st.visit)}
+        <p class="muted" style="text-align:center">Dardo ${Math.min(st.n + 1, 30)}/30 · Media ${f1(st.avg)} · En el 20 ${pct(st.in20, st.n)} · T20: ${st.t20}</p>
+        <div class="board3">
+          ${b(10, 'D5')}${b(40, 'D20')}${b(2, 'D1')}
+          ${b(5, '5')}${b(20, '20')}${b(1, '1')}
+          ${b(15, 'T5')}${b(60, 'T20', 'primary')}${b(3, 'T1')}
+        </div>
+        <button class="danger block" style="margin-top:6px" data-action="din" data-v="0">Fuera / otro número</button>`;
     },
-    detail: (st) => `media ${f1(st.avg)} · ${st.t20} T20`,
+    detail: (st) => `media ${f1(st.avg)} · ${pct(st.in20, st.n)} en el 20 · ${st.t20} T20`,
   },
   bob27: {
     name: "Bob's 27", sub: 'Dobles D1→D20→Bull', skill: 'Dobles',
@@ -676,6 +711,14 @@ const actions = {
   },
 };
 
+// Respuesta inmediata al tocar: el botón se hunde (y vibra en Android) antes del click.
+document.addEventListener('pointerdown', (e) => {
+  const b = e.target.closest('button');
+  if (!b || b.disabled) return;
+  b.classList.add('pressed');
+  if (b.closest('#app') && navigator.vibrate) navigator.vibrate(12);
+  setTimeout(() => b.classList.remove('pressed'), 160);
+}, { passive: true });
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-action]');
   if (!b || b.disabled) return;

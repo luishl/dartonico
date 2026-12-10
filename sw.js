@@ -1,6 +1,6 @@
 // Service worker: cachea la app para que funcione sin conexión.
 // Sube CACHE cada vez que cambies archivos para forzar la actualización.
-const CACHE = 'dartonico-v3';
+const CACHE = 'dartonico-v4';
 const FILES = [
   './', 'index.html', 'app.css', 'app.js', 'checkout.js',
   'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png',
@@ -22,7 +22,7 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
   e.respondWith(
-    fetch(e.request)
+    fetch(e.request, { cache: 'no-cache' })
       .then((res) => {
         const copy = res.clone();
         caches.open(CACHE).then((c) => c.put(e.request, copy));
