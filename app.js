@@ -85,23 +85,64 @@ function slots(labels) {
 }
 
 // ---------- Voz (síntesis de voz del propio móvil) ----------
-const voicePrefs = () => ({ on: true, rate: 1.1, voice: '', ...(S.prefs?.voice || {}) });
+const voicePrefs = () => ({ on: true, rate: 1.1, voice: '', emph: true, ...(S.prefs?.voice || {}) });
 const canSpeak = () => 'speechSynthesis' in window;
 function spanishVoices() {
   if (!canSpeak()) return [];
   return speechSynthesis.getVoices().filter((v) => v.lang.toLowerCase().startsWith('es'))
     .sort((a, b) => (b.lang === 'es-ES') - (a.lang === 'es-ES') || a.name.localeCompare(b.name));
 }
-function say(text, force = false) {
+// Una frase es un texto o una parte {text, pitch, rate, fx}; varias partes se dicen
+// seguidas, cada una con su tono (así «¡140!» suena eufórico y «te quedan 40», normal).
+function say(parts, { force = false } = {}) {
   const vp = voicePrefs();
-  if (!text || !canSpeak() || (!vp.on && !force)) return;
+  if (!parts || !canSpeak() || (!vp.on && !force)) return;
+  parts = (Array.isArray(parts) ? parts : [parts]).filter(Boolean).map((p) => (typeof p === 'string' ? { text: p } : p));
   speechSynthesis.cancel(); // la frase nueva corta la anterior: nunca se acumulan
-  const u = new SpeechSynthesisUtterance(text);
   const v = spanishVoices().find((x) => x.voiceURI === vp.voice) || spanishVoices()[0];
-  if (v) u.voice = v;
-  u.lang = v?.lang || 'es-ES';
-  u.rate = vp.rate;
-  speechSynthesis.speak(u);
+  for (const p of parts) {
+    if (vp.emph && p.fx) sfx(p.fx);
+    const u = new SpeechSynthesisUtterance(vp.emph ? p.text : p.text.replace(/\.\.\./g, ''));
+    if (v) u.voice = v;
+    u.lang = v?.lang || 'es-ES';
+    u.rate = Math.min(2, vp.rate * (vp.emph ? p.rate ?? 1 : 1));
+    u.pitch = vp.emph ? p.pitch ?? 1 : 1;
+    speechSynthesis.speak(u);
+  }
+}
+// Cómo canta cada puntuación: más tono y más lento cuanto mejor es la tirada.
+function scoreCall(s, bust = false) {
+  if (bust) return { text: 'Bust', pitch: 0.75, rate: 0.9, fx: 'bust' };
+  if (s === 180) return { text: '¡Ciento... ochenta!', pitch: 1.45, rate: 0.78, fx: 'max' };
+  if (s >= 140) return { text: `¡${s}!`, pitch: 1.3, rate: 0.9, fx: 'big' };
+  if (s >= 100) return { text: `¡${s}!`, pitch: 1.18, rate: 0.95, fx: 'ton' };
+  if (s === 0) return { text: 'Cero', pitch: 0.8, rate: 0.9 };
+  if (s < 30) return { text: String(s), pitch: 0.9 };
+  return { text: String(s) };
+}
+// Efectos de sonido sintetizados al momento (Web Audio): no hay archivos de audio.
+let audioCtx = null;
+function sfx(kind) {
+  try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; }
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+  const seq = {
+    ton: { notes: [659, 988], type: 'triangle', step: 0.08 },
+    big: { notes: [523, 784, 1047], type: 'triangle', step: 0.08 },
+    max: { notes: [523, 659, 784, 1047, 784, 1047, 1319], type: 'square', step: 0.09 },
+    win: { notes: [392, 523, 659, 784, 1047], type: 'triangle', step: 0.1 },
+    bust: { notes: [196, 147], type: 'sawtooth', step: 0.16 },
+  }[kind];
+  if (!seq) return;
+  const t0 = audioCtx.currentTime + 0.01;
+  seq.notes.forEach((f, i) => {
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain(), t = t0 + i * seq.step;
+    o.type = seq.type; o.frequency.value = f;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(seq.type === 'square' ? 0.08 : 0.18, t + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + seq.step + 0.18);
+    o.connect(g).connect(audioCtx.destination);
+    o.start(t); o.stop(t + seq.step + 0.2);
+  });
 }
 if (canSpeak()) speechSynthesis.onvoiceschanged = () => { if (ui.tab === 'settings' && !ui.screen) render(); };
 // Cómo se pronuncia un objetivo o un dardo: «T20» → «triple 20».
@@ -180,10 +221,10 @@ function atc(mode) {
     },
     detail: (st) => `${pct(st.hits, st.darts)} de acierto`,
     say(st, v) {
-      if (st.done) return `¡Terminado! ${st.darts} dardos`;
-      if (!v) return 'Fallo';
-      const extra = mode === 'B' && v > 1 && st.target !== 'Bull' ? `${v === 3 ? 'Triple' : 'Doble'}. ` : '';
-      return `${extra}${spoken(st.target)}`;
+      if (st.done) return { text: `¡Terminado! ${st.darts} dardos`, pitch: 1.2, fx: 'win' };
+      if (!v) return { text: 'Fallo', pitch: 0.85 };
+      const extra = mode === 'B' && v > 1 && st.target !== 'Bull' ? `¡${v === 3 ? 'Triple' : 'Doble'}! ` : '';
+      return { text: `${extra}${spoken(st.target)}`, pitch: extra ? 1.25 : 1.08, fx: v === 3 && mode === 'B' ? 'ton' : undefined };
     },
   };
 }
@@ -233,9 +274,12 @@ const DRILLS = {
     },
     detail: (st) => `media ${f1(st.avg)} · ${pct(st.in20, st.n)} en el 20 · ${st.t20} T20`,
     say(st, v) {
-      const d = spoken(P20_LABEL[v]).replace('✘', 'fuera');
-      if (st.done) return `${d}. Terminado: ${st.score} puntos`;
-      return st.n % 3 === 0 ? `${d}. Tirada de ${sum(S.currentDrill.inputs.slice(-3))}` : d;
+      const text = spoken(P20_LABEL[v]).replace('✘', 'fuera');
+      const dart = v === 60 ? { text: `¡${text}!`, pitch: 1.25 } : v === 0 ? { text, pitch: 0.8 } : [20, 40].includes(v) ? { text } : { text, pitch: 0.9 };
+      if (st.done) return [dart, { text: `Terminado: ${st.score} puntos`, fx: 'win' }];
+      if (st.n % 3) return dart;
+      const total = sum(S.currentDrill.inputs.slice(-3));
+      return [dart, { ...scoreCall(total), text: `Tirada de ${total === 180 ? '¡ciento... ochenta!' : total}` }];
     },
   },
   bob27: {
@@ -258,7 +302,9 @@ const DRILLS = {
         <div class="grid4">${[0, 1, 2, 3].map((n) => `<button class="${n ? 'primary' : 'danger'}" data-action="din" data-v="${n}">${n}</button>`).join('')}</div>`;
     },
     detail: (st) => (st.dead ? `caído en ronda ${st.r}` : `completado · ${pct(st.hits, st.r * 3)} dobles`),
-    say: (st) => (st.dead ? `Eliminado con ${st.score} puntos` : st.done ? `Terminado: ${st.score} puntos` : `${st.score}. ${spoken(st.target)}`),
+    say: (st, v) => (st.dead ? { text: `Eliminado con ${st.score} puntos`, pitch: 0.8, fx: 'bust' }
+      : st.done ? { text: `¡Terminado! ${st.score} puntos`, pitch: 1.2, fx: 'win' }
+      : [{ text: v ? `¡${st.score}!` : String(st.score), pitch: v >= 2 ? 1.25 : v ? 1.1 : 0.85, fx: v === 3 ? 'big' : v === 2 ? 'ton' : undefined }, spoken(st.target)]),
   },
   ladder: {
     name: 'Escalera de cierres', sub: 'Desde 41, 9 dardos por cierre', skill: 'Cierres',
@@ -288,7 +334,9 @@ const DRILLS = {
         ${keypad(`Puntos de la tirada`, [0, ['✔ Cerrado', st.rem]])}`;
     },
     detail: (st) => `${st.ok}/${st.total} cierres`,
-    say: (st) => (st.done ? `Terminado. Cierre máximo ${st.score}` : st.visits === 0 ? `Nuevo cierre: ${st.target}` : `Quedan ${st.rem}`),
+    say: (st) => (st.done ? { text: `Terminado. Cierre máximo ${st.score}`, fx: 'win' }
+      : st.visits === 0 ? (st.target > (S.currentDrill.lastTarget ?? st.target - 1) ? { text: `¡Cerrado! Ahora ${st.target}`, pitch: 1.25, fx: 'big' } : { text: `Nuevo cierre: ${st.target}`, pitch: 0.9 })
+      : `Quedan ${st.rem}`),
   },
   atc_d: {
     name: 'Reloj de dobles', sub: 'D1→D20→Bull', skill: 'Dobles',
@@ -471,7 +519,9 @@ function drillInput(v, pos = null) {
   c.inputs.push(v);
   c.pos.push(pos);
   save();
-  say(D.say?.(drillState(), v));
+  const nst = drillState();
+  say(D.say?.(nst, v));
+  if (nst.target !== undefined) c.lastTarget = nst.target;
   render();
 }
 function drillView() {
@@ -555,7 +605,7 @@ function x01Submit(s) {
   const nxt = curPi(m), nrem = remaining(m, leg, nxt);
   const who = m.players.length > 1 ? `${pname(m.players[nxt])}, te quedan` : 'Te quedan';
   const onFinish = nrem <= 170 && (!m.doubleOut || Checkout.suggest(nrem));
-  say(`${bust ? 'Bust' : s === 180 ? '¡Ciento ochenta!' : s}${onFinish ? `. ${who} ${nrem}` : ''}`);
+  say([scoreCall(s, bust), onFinish && `${who} ${nrem}`]);
   render();
 }
 function x01Finish(s, d) {
@@ -569,7 +619,7 @@ function x01Finish(s, d) {
   save();
   const legDarts = sum(leg.visits.filter((v) => v.pi === pi).map((v) => v.d));
   const name = pname(m.players[pi]);
-  say(m.players.length === 1 ? `Juego. ${legDarts} dardos` : m.finished ? `Juego y partida. Gana ${name}` : `Juego. Leg para ${name}`);
+  say({ text: m.players.length === 1 ? `¡Juego! ${legDarts} dardos` : m.finished ? `¡Juego y partida! Gana ${name}` : `¡Juego! Leg para ${name}`, pitch: 1.3, rate: 0.9, fx: 'win' });
   render();
 }
 function x01Undo() {
@@ -882,6 +932,8 @@ function settingsView() {
       ${voices.length ? `<div class="row spread" style="margin-top:8px"><span class="small muted">Voz</span><select data-change="voice" style="max-width:70%">${voices.map((v) => `<option value="${esc(v.voiceURI)}" ${v.voiceURI === (vp.voice || voices[0].voiceURI) ? 'selected' : ''}>${esc(v.name)} (${v.lang})</option>`).join('')}</select></div>`
         : '<p class="small muted">Tu móvil no ofrece voces en español todavía; se usará la voz por defecto. En Android puedes instalarlas en Ajustes → Idioma → Síntesis de voz.</p>'}
       <div class="grid3" style="margin-top:8px">${[[0.9, 'Lenta'], [1.1, 'Normal'], [1.35, 'Rápida']].map(([r, l]) => `<button class="${vp.rate === r ? 'sel' : ''}" data-action="voiceset" data-f="rate" data-v="${r}">${l}</button>`).join('')}</div>
+      <div class="row spread" style="margin-top:8px"><span class="small">Énfasis y efectos<br><span class="muted">más emoción en las tiradas buenas</span></span>
+        <span class="row">${[[true, 'Sí'], [false, 'No']].map(([on, l]) => `<button class="${vp.emph === on ? 'sel' : ''}" data-action="voiceset" data-f="emph" data-v="${on}">${l}</button>`).join('')}</span></div>
       <button class="block" style="margin-top:8px" data-action="voicetest">▶ Probar: «Ciento ochenta»</button>`;
     })() : '<p class="small muted">Este navegador no permite voz.</p>'}
     <h2>Copia de seguridad</h2>
@@ -934,8 +986,8 @@ const actions = {
   din: (d) => drillInput(Number(d.v)),
   dundo: () => { const c = S.currentDrill; c.inputs.pop(); if (c.pos && c.pos.length > c.inputs.length) c.pos.length = c.inputs.length; save(); },
   voicetoggle: () => { S.prefs = S.prefs || {}; S.prefs.voice = { ...voicePrefs(), on: !voicePrefs().on }; save(); if (!S.prefs.voice.on && canSpeak()) speechSynthesis.cancel(); },
-  voiceset: (d) => { S.prefs = S.prefs || {}; S.prefs.voice = { ...voicePrefs(), [d.f]: d.f === 'on' ? d.v === 'true' : Number(d.v) }; save(); },
-  voicetest: () => { say('¡Ciento ochenta!', true); return false; },
+  voiceset: (d) => { S.prefs = S.prefs || {}; S.prefs.voice = { ...voicePrefs(), [d.f]: ['on', 'emph'].includes(d.f) ? d.v === 'true' : Number(d.v) }; save(); },
+  voicetest: () => { say([scoreCall(180), { text: 'Pepe, te quedan 40' }], { force: true }); return false; },
   heatset: (d) => { ui.heatSet = d.id || ''; },
   inputmode: () => { S.prefs = S.prefs || {}; S.prefs.input = boardMode() ? 'buttons' : 'board'; save(); },
   drillquit: () => {
@@ -1073,7 +1125,7 @@ document.addEventListener('click', (e) => {
 });
 document.addEventListener('change', (e) => {
   if (e.target.dataset.change === 'pid') { ui.pid = e.target.value; render(); }
-  if (e.target.dataset.change === 'voice') { S.prefs = S.prefs || {}; S.prefs.voice = { ...voicePrefs(), voice: e.target.value }; save(); say('Hola, ¿echamos unos dardos?', true); }
+  if (e.target.dataset.change === 'voice') { S.prefs = S.prefs || {}; S.prefs.voice = { ...voicePrefs(), voice: e.target.value }; save(); say('Hola, ¿echamos unos dardos?', { force: true }); }
   if (e.target.dataset.change === 'set') {
     const { pid, ctx, i } = e.target.dataset;
     let v = e.target.value || null;

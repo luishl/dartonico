@@ -58,3 +58,4 @@ En Puntos al 20 y en los relojes se marca cada dardo tocando la diana (se puede 
 ## Voz
 
 La app canta los puntos con la síntesis de voz del propio móvil (`speechSynthesis`, sin conexión): la puntuación de cada tirada en X01 y lo que le queda al siguiente cuando está en zona de cierre, y cada dardo o el siguiente objetivo en los ejercicios. Se activa, se elige voz y velocidad en Ajustes, y se silencia con 🔊/🔇 en la propia pantalla de juego.
+Con «Énfasis y efectos» activado, cada frase lleva su tono y velocidad según lo buena que sea la tirada (`scoreCall` en `app.js`) y suenan efectos sintetizados con Web Audio (fanfarria en el 180 y al ganar, «bust» grave), sin archivos de audio.
