@@ -30,6 +30,7 @@ Funciona sin conexión una vez instalada. Al cambiar archivos, sube la versión 
 - `board.js` — diana táctil: geometría real (mm) y dibujo SVG.
 - `training.js` — Puntos al 19, Primeros 9, Catch 40 y JDC Challenge.
 - `games.js` — Cricket, Shanghái, Burma Road y Killer (solo o con amigos).
+- `cpu.js` — rival CPU para X01: simula cada dardo sobre la diana.
 - `sw.js` — service worker (offline).
 - `manifest.webmanifest`, `icons/` — instalación como app.
 
@@ -67,6 +68,12 @@ En Entrenar, «Sesión guiada» encadena los ejercicios del día: reloj para cal
 ## Juegos con amigos
 
 En la pestaña Partida se elige el juego: X01, Cricket (normal o cut-throat), Shanghái (1→7, 1→10 o 1→20), Burma Road o Killer (2 jugadores o más). Se marca dardo a dardo, tocando la diana o con botones, y la voz canta las jugadas y de quién es el turno. Cricket, Shanghái y Burma Road con un solo jugador cuentan como ejercicio, con sus niveles; con varios se guardan en «Últimos juegos». La lógica está en `games.js`: cada dardo se guarda como `número × 10 + multiplicador` y el estado se recalcula desde la lista de dardos, así que deshacer es quitar el último.
+
+## Rival CPU
+
+En la pestaña Partida, con X01, se puede jugar «Contra la CPU». El nivel es la media por tirada del bot (de 30 a 90); la app te sugiere el más cercano a tu media de las 5 últimas partidas y enseña tu balance (ganadas-perdidas) contra cada nivel. Cuando le ganas 3 de las 5 últimas a un nivel, te propone subir.
+
+La CPU no inventa puntuaciones: apunta como una persona (T20 para puntuar, la ruta de cierre de `checkout.js` al final, prepara con sencillos cuando no hay cierre) y cada dardo cae con un error gaussiano sobre la geometría real de la diana, así que falla al 1 y al 5, se sale del doble o hace bust. El error de cada nivel (`SIGMA` en `cpu.js`) está calibrado simulando miles de legs de 501 con double out. Sus dardos se ven uno a uno sobre la diana; deshacer quita también su tirada y te devuelve el turno.
 
 ## Juegos de dardos
 

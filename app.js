@@ -32,7 +32,7 @@ const ui = {
   screen: S.currentMatch ? 'match' : S.currentDrill ? 'drill' : null,
   kp: '',
   pid: S.me,
-  setup: { game: 'x01', players: [S.me], start: 501, legs: 1, doubleOut: true, cut: false, rounds: 7 },
+  setup: { game: 'x01', players: [S.me], start: 501, legs: 1, doubleOut: true, cut: false, rounds: 7, cpu: 0 },
 };
 // ---------- Juegos de dardos ----------
 // Cada jugador puede tener varios juegos. El activo se apunta en cada ejercicio y partida.
@@ -50,7 +50,9 @@ function setSelect(pid, cur = activeSet(pid), ctx = '', i = '') {
 }
 // El juego solo se puede cambiar antes del primer dardo, para no mezclar datos de dos juegos.
 const matchUntouched = (m) => m.legs.length === 1 && !m.legs[0].visits.length;
-const pname = (id) => S.players.find((p) => p.id === id)?.name ?? '¿?';
+const CPU = 'cpu'; // jugador virtual del rival CPU (su nivel va en la partida: m.cpu)
+const pname = (id) => (id === CPU ? '🤖 CPU' : S.players.find((p) => p.id === id)?.name ?? '¿?');
+const mName = (m, id) => (id === CPU ? `🤖 CPU ${m.cpu}` : pname(id));
 
 function spark(vals, target) {
   if (vals.length < 2) return '';
@@ -517,7 +519,7 @@ function submitScore(s) {
   const err = validVisit(s);
   if (err) { ui.kp = ''; toast(err); render(); return; }
   ui.kp = '';
-  if (ui.screen === 'match') x01Submit(s);
+  if (ui.screen === 'match') { if (cpuTurn()) return; x01Submit(s); }
   else if (ui.screen === 'drill') drillInput(s);
 }
 function toast(msg) {
@@ -637,41 +639,86 @@ function x01Submit(s) {
       <button class="ghost block" style="margin-top:8px" data-action="close">Cancelar</button>`);
     return;
   }
-  leg.visits.push({ pi, s, bust, d: 3, rem });
+  x01Push({ pi, s, bust, d: 3, rem });
+}
+function x01Push(v) {
+  const m = S.currentMatch, leg = legOf(m);
+  leg.visits.push(v);
   save();
-  // Como un árbitro: la puntuación y, si el siguiente está en zona de cierre, lo que le queda.
+  // Como un árbitro: la puntuación y, si el siguiente está en zona de cierre, lo que le queda
+  // (a la CPU no se le canta: ella ya sabe lo que le queda).
   const nxt = curPi(m), nrem = remaining(m, leg, nxt);
-  const who = m.players.length > 1 ? `${pname(m.players[nxt])}, te quedan` : 'Te quedan';
-  const onFinish = nrem <= 170 && (!m.doubleOut || Checkout.suggest(nrem));
-  say([scoreCall(s, bust), onFinish && `${who} ${nrem}`]);
+  const humans = m.players.filter((pid) => pid !== CPU).length;
+  const who = humans > 1 ? `${pname(m.players[nxt])}, te quedan` : 'Te quedan';
+  const onFinish = m.players[nxt] !== CPU && nrem <= 170 && (!m.doubleOut || Checkout.suggest(nrem));
+  say([scoreCall(v.s, v.bust), onFinish && `${who} ${nrem}`]);
   render();
 }
-function x01Finish(s, d) {
+function x01Finish(s, d, extra = {}) {
   closeModal();
   const m = S.currentMatch, leg = legOf(m), pi = curPi(m), rem = remaining(m, leg, pi);
-  leg.visits.push({ pi, s, bust: false, d, rem, win: true });
+  leg.visits.push({ pi, s, bust: false, d, rem, win: true, ...extra });
   leg.winner = pi;
   m.legsWon[pi]++;
   if (m.legsWon[pi] >= m.legsToWin) { m.finished = true; m.winner = pi; }
   else m.legs.push({ starter: (leg.starter + 1) % m.players.length, visits: [], winner: null });
   save();
   const legDarts = sum(leg.visits.filter((v) => v.pi === pi).map((v) => v.d));
-  const name = pname(m.players[pi]);
+  const name = m.players[pi] === CPU ? 'la CPU' : pname(m.players[pi]);
   say({ text: m.players.length === 1 ? `¡Juego! ${legDarts} dardos` : m.finished ? `¡Juego y partida! Gana ${name}` : `¡Juego! Leg para ${name}`, pitch: 1.3, rate: 0.9, fx: 'win' });
   render();
 }
 function x01Undo() {
   const m = S.currentMatch;
-  let leg = legOf(m);
-  if (!leg.visits.length) {
-    if (m.legs.length < 2) return;
-    m.legs.pop();
-    leg = legOf(m);
-  }
-  const v = leg.visits.pop();
-  if (v?.win) { m.legsWon[v.pi]--; leg.winner = null; m.finished = false; m.winner = null; }
+  ui.cpu = null; // si la CPU estaba tirando, se cancela
+  const popOne = () => {
+    let leg = legOf(m);
+    if (!leg.visits.length) {
+      if (m.legs.length < 2) return false;
+      m.legs.pop();
+      leg = legOf(m);
+    }
+    const v = leg.visits.pop();
+    if (v?.win) { m.legsWon[v.pi]--; leg.winner = null; m.finished = false; m.winner = null; }
+    return !!v;
+  };
+  // Contra la CPU, deshacer devuelve el turno a la persona: se quitan también las tiradas de la CPU.
+  if (popOne()) while (m.players[curPi(m)] === CPU && popOne());
   save();
   render();
+}
+
+// ---------- Rival CPU ----------
+// La CPU tira sola cuando le toca: enseña sus dardos uno a uno y luego anota la tirada.
+const cpuTurn = () => { const m = S.currentMatch; return !!m && !m.finished && m.players[curPi(m)] === CPU; };
+function cpuTick() {
+  if (ui.screen !== 'match' || !cpuTurn() || ui.cpu) return;
+  const m = S.currentMatch, leg = legOf(m), pi = curPi(m);
+  const key = `${m.id}:${m.legs.length}:${leg.visits.length}`;
+  const c = (ui.cpu = { r: Cpu.visit(m.cpu, remaining(m, leg, pi), m.doubleOut), shown: 0, key });
+  const step = () => {
+    const m2 = S.currentMatch;
+    if (ui.cpu !== c) return;
+    if (ui.screen !== 'match' || !m2 || `${m2.id}:${m2.legs.length}:${legOf(m2).visits.length}` !== key) { ui.cpu = null; return; }
+    if (c.shown < c.r.darts.length) { c.shown++; render(); setTimeout(step, c.shown < c.r.darts.length ? 650 : 900); return; }
+    ui.cpu = null;
+    const darts = c.r.darts.map((d) => d.label);
+    if (c.r.win) x01Finish(c.r.s, c.r.d, { darts });
+    else x01Push({ pi, s: c.r.s, bust: c.r.bust, d: 3, rem: remaining(m2, legOf(m2), pi), darts });
+  };
+  setTimeout(step, 800);
+}
+// Balance de un jugador contra la CPU, por nivel.
+function cpuRecord(pid) {
+  const r = {};
+  for (const g of S.games) {
+    if (!g.players.includes(CPU) || !g.players.includes(pid)) continue;
+    const x = (r[g.cpu] = r[g.cpu] || { w: 0, l: 0, last: [] });
+    const won = g.players[g.winner] === pid;
+    if (won) x.w++; else x.l++;
+    x.last.push(won);
+  }
+  return r;
 }
 
 function matchView() {
@@ -685,36 +732,46 @@ function matchView() {
     const co = Checkout.suggest(rem);
     const last = [...leg.visits].reverse().find((v) => v.pi === pi);
     return `<div class="pl ${pi === cur ? 'on' : ''}">
-      <div class="row spread"><span class="name">${pi === leg.starter ? '● ' : ''}${esc(pname(pid))}</span><span class="legs">${m.legsWon[pi]}</span></div>
+      <div class="row spread"><span class="name">${pi === leg.starter ? '● ' : ''}${esc(mName(m, pid))}</span><span class="legs">${m.legsWon[pi]}</span></div>
       <div class="rem">${rem}</div>
       <div class="co">${co && m.doubleOut ? co.join(' ') : ''}</div>
-      <div class="meta">${untouched && setsOf(pid).length ? setSelect(pid, m.sets?.[pi] ?? null, 'match', pi) : `Media ${f1(stats[pi].avg)} · Últ. ${last ? (last.bust ? 'BUST' : last.s) : '–'}`}</div></div>`;
+      <div class="meta">${untouched && setsOf(pid).length ? setSelect(pid, m.sets?.[pi] ?? null, 'match', pi) : `Media ${f1(stats[pi].avg)} · Últ. ${last ? (last.bust ? 'BUST' : last.s) : '–'}${pid === CPU && last?.darts ? ` <span class="muted">(${last.darts.join(' ')})</span>` : ''}`}</div></div>`;
   }).join('');
   const curRem = remaining(m, leg, cur);
   return `<div class="row spread"><span class="muted small">${m.start} · ${m.doubleOut ? 'Double out' : 'Straight out'} · Al mejor de ${m.legsToWin * 2 - 1} · Leg ${m.legs.length}</span>
       <span class="row">${voiceBtn()}<button class="ghost" data-action="matchexit">Menú</button></span></div>
     <div class="players">${cards}</div>
-    ${keypad(`Turno de ${esc(pname(m.players[cur]))}`, [0, 26, 41, 45, 60, 81, 85, 100, 140, 180])}
+    ${m.players[cur] === CPU ? cpuPanel(m) : `${keypad(`Turno de ${esc(pname(m.players[cur]))}`, [0, 26, 41, 45, 60, 81, 85, 100, 140, 180])}
     <div class="grid2" style="margin-top:8px"><button data-action="x01undo">↶ Deshacer</button>
-      <button class="primary" data-action="kpq" data-v="${curRem}" ${curRem <= 170 ? '' : 'disabled'}>✔ Cierre (${curRem})</button></div>`;
+      <button class="primary" data-action="kpq" data-v="${curRem}" ${curRem <= 170 ? '' : 'disabled'}>✔ Cierre (${curRem})</button></div>`}`;
+}
+function cpuPanel(m) {
+  const c = ui.cpu, shown = c ? c.r.darts.slice(0, c.shown) : [];
+  const pts = shown.map((d) => [d.x.toFixed(4), d.y.toFixed(4)]);
+  return `<div class="card cputurn"><div class="row spread"><b>🤖 Tira la CPU…</b><span class="muted small">nivel ${m.cpu}</span></div>
+      ${slots(shown.map((d) => d.label))}
+      <div class="boardwrap">${Board.svg([0, 0, 1.22], { darts: pts, square: true })}</div></div>
+    <button class="block" data-action="x01undo">↶ Deshacer mi última tirada</button>`;
 }
 
 function matchSummary(m) {
   const rows = m.players.map((pid, pi) => {
     const r = x01Stats(pid, [m]);
-    return `<tr><td>${pi === m.winner ? '🏆 ' : ''}${esc(pname(pid))}</td><td class="num">${m.legsWon[pi]}</td><td class="num">${f1(r.avg)}</td><td class="num">${f1(r.f9)}</td><td class="num">${r.high}</td><td class="num">${r.hiCo || '–'}</td></tr>`;
+    return `<tr><td>${pi === m.winner ? '🏆 ' : ''}${esc(mName(m, pid))}</td><td class="num">${m.legsWon[pi]}</td><td class="num">${f1(r.avg)}</td><td class="num">${f1(r.f9)}</td><td class="num">${r.high}</td><td class="num">${r.hiCo || '–'}</td></tr>`;
   }).join('');
-  return `<h1>🏆 ${esc(pname(m.players[m.winner]))} gana</h1>
+  return `<h1>🏆 ${esc(mName(m, m.players[m.winner]))} gana</h1>${cpuVerdict(m)}
     <div class="card"><table><tr><th>Jugador</th><th class="num">Legs</th><th class="num">Media</th><th class="num">1ª 9</th><th class="num">Máx</th><th class="num">Cierre</th></tr>${rows}</table></div>
     <div class="grid2"><button data-action="x01undo">↶ Deshacer último</button><button class="primary" data-action="matchsave">Guardar partida</button></div>
     <button class="block" style="margin-top:8px" data-action="rematch">Guardar y revancha</button>`;
 }
 
 function startMatch(cfg) {
-  const n = cfg.players.length;
+  const players = cfg.cpu && !cfg.players.includes(CPU) ? [...cfg.players, CPU] : [...cfg.players];
+  const n = players.length;
+  ui.cpu = null;
   S.currentMatch = {
-    id: uid(), t: Date.now(), start: cfg.start, doubleOut: cfg.doubleOut, legsToWin: cfg.legs,
-    players: [...cfg.players], sets: cfg.players.map((pid) => activeSet(pid)), legsWon: Array(n).fill(0), legs: [{ starter: 0, visits: [], winner: null }], finished: false, winner: null,
+    id: uid(), t: Date.now(), start: cfg.start, doubleOut: cfg.doubleOut, legsToWin: cfg.legs, cpu: players.includes(CPU) ? cfg.cpu : undefined,
+    players, sets: cfg.players.map((pid) => activeSet(pid)), legsWon: Array(n).fill(0), legs: [{ starter: 0, visits: [], winner: null }], finished: false, winner: null,
   };
   ui.screen = 'match';
   ui.kp = '';
@@ -723,13 +780,14 @@ function startMatch(cfg) {
 }
 function saveMatch() {
   const m = S.currentMatch;
-  const before = m.players.map((pid) => levelState(x01Stats(pid, S.games).avgs, X01_LEVELS, 'high').lvl);
+  const humans = m.players.filter((pid) => pid !== CPU);
+  const before = humans.map((pid) => levelState(x01Stats(pid, S.games).avgs, X01_LEVELS, 'high').lvl);
   S.games.push(m);
   S.currentMatch = null;
   ui.screen = null;
   ui.tab = 'match';
   save();
-  const ups = m.players.filter((pid, i) => levelState(x01Stats(pid, S.games).avgs, X01_LEVELS, 'high').lvl > before[i]);
+  const ups = humans.filter((pid, i) => levelState(x01Stats(pid, S.games).avgs, X01_LEVELS, 'high').lvl > before[i]);
   if (ups.length) {
     modal(`<h3>🏆 ¡Subida de nivel!</h3>${ups.map((pid) => {
       const ls = levelState(x01Stats(pid, S.games).avgs, X01_LEVELS, 'high');
@@ -828,17 +886,41 @@ function homeView() {
     <h2>Ejercicios</h2>${cards}`;
 }
 
+// Rival CPU en la configuración de X01: nivel sugerido según tu media y tu balance.
+function cpuSetup(st, opt) {
+  const pid = st.players[0] || S.me;
+  const avgs = x01Stats(pid, S.games).avgs.slice(-5);
+  const sug = Cpu.suggest(avgs.length ? sum(avgs) / avgs.length : null);
+  const rec = cpuRecord(pid);
+  const lv = (l) => { const r = rec[l]; return r ? ` <small>${r.w}-${r.l}</small>` : ''; };
+  const body = st.cpu ? `<div class="grid4" style="margin-top:6px">${Cpu.LEVELS.map((l) => `<button class="${st.cpu === l ? 'sel' : ''}" data-action="setup" data-f="cpu" data-v="${l}">${l}${lv(l)}</button>`).join('')}</div>
+      <p class="small muted">El número es la media por tirada de la CPU (y tu balance contra ese nivel: ganadas-perdidas). ${avgs.length ? `Con tu media actual te toca el <b>${sug}</b>.` : 'Empieza por el 40.'} Cuando le ganes 3 de las 5 últimas, sube al siguiente nivel.</p>` : '';
+  return `<h2>Rival</h2><div class="grid2"><button class="${st.cpu ? '' : 'sel'}" data-action="setup" data-f="cpu" data-v="0">Sin CPU</button>
+    <button class="${st.cpu ? 'sel' : ''}" data-action="setup" data-f="cpu" data-v="${st.cpu || sug}">🤖 Contra la CPU</button></div>${body}`;
+}
+// Al acabar contra la CPU: si le has ganado 3 de las 5 últimas a este nivel, toca subir.
+function cpuVerdict(m) {
+  const humans = m.players.filter((pid) => pid !== CPU);
+  if (!m.cpu || humans.length !== 1) return '';
+  const pid = humans[0];
+  const games = [...S.games, m].filter((g) => g.cpu === m.cpu && g.players.includes(pid) && g.players.includes(CPU)).slice(-5);
+  const wins = games.filter((g) => g.players[g.winner] === pid).length;
+  const next = Cpu.LEVELS.find((l) => l > m.cpu);
+  if (wins >= 3 && games.length >= 3 && next) return `<div class="card"><b>📈 Le has ganado ${wins} de las ${games.length} últimas a la CPU ${m.cpu}.</b><p class="small muted">Es hora de subir: la próxima, contra la CPU ${next}.</p></div>`;
+  return `<p class="muted small">Contra la CPU ${m.cpu}: ${wins} de las ${games.length} últimas ganadas. Con 3 de 5, toca subir de nivel.</p>`;
+}
+
 function matchTabView() {
   const st = ui.setup;
   if (S.currentMatch) {
     return `<h1>Partida</h1><div class="card tap" data-action="resume" data-s="match"><b>▶ Continuar partida en curso</b>
-      <div class="muted small">${S.currentMatch.players.map(pname).map(esc).join(' vs ')} · ${S.currentMatch.start}</div></div>
+      <div class="muted small">${S.currentMatch.players.map((pid) => mName(S.currentMatch, pid)).map(esc).join(' vs ')} · ${S.currentMatch.start}</div></div>
       <button class="danger block" data-action="matchdiscard">Descartar partida en curso</button>`;
   }
   const opt = (field, val, label) => `<button class="${st[field] === val ? 'sel' : ''}" data-action="setup" data-f="${field}" data-v="${val}">${label}</button>`;
   const recent = [...S.games].reverse().slice(0, 8).map((g) => {
     const avgs = g.players.map((pid) => f1(x01Stats(pid, [g]).avg));
-    return `<tr><td>${fdate(g.t)}</td><td>${g.players.map((pid, i) => (i === g.winner ? '<b>' + esc(pname(pid)) + '</b>' : esc(pname(pid)))).join(' – ')}</td><td class="num">${g.legsWon.join('-')}</td><td class="num">${avgs.join(' / ')}</td></tr>`;
+    return `<tr><td>${fdate(g.t)}</td><td>${g.players.map((pid, i) => (i === g.winner ? '<b>' + esc(mName(g, pid)) + '</b>' : esc(mName(g, pid)))).join(' – ')}</td><td class="num">${g.legsWon.join('-')}</td><td class="num">${avgs.join(' / ')}</td></tr>`;
   }).join('');
   const party = S.currentDrill?.players
     ? `<div class="card tap" data-action="resume" data-s="drill"><b>▶ Continuar: ${DRILLS[S.currentDrill.key].name}</b><div class="muted small">${S.currentDrill.players.map(pname).map(esc).join(' vs ')}</div></div>` : '';
@@ -864,10 +946,11 @@ function matchTabView() {
   return `${party}<h1>Nueva partida</h1>${gsel}
     ${pickPlayers}
     ${setLines}
+    ${cpuSetup(st, opt)}
     <h2>Puntos</h2><div class="grid3">${opt('start', 301, '301')}${opt('start', 501, '501')}${opt('start', 701, '701')}</div>
     <h2>Legs</h2><div class="grid4">${opt('legs', 1, '1')}${opt('legs', 2, 'Mejor 3')}${opt('legs', 3, 'Mejor 5')}${opt('legs', 4, 'Mejor 7')}</div>
     <h2>Salida</h2><div class="grid2">${opt('doubleOut', true, 'Double out')}${opt('doubleOut', false, 'Straight out')}</div>
-    <button class="primary block" style="margin-top:16px" data-action="matchstart" ${st.players.length ? '' : 'disabled'}>Empezar ${st.players.length === 1 ? '(solo, mide tu media)' : ''}</button>
+    <button class="primary block" style="margin-top:16px" data-action="matchstart" ${st.players.length ? '' : 'disabled'}>Empezar ${st.cpu ? `contra la CPU ${st.cpu}` : st.players.length === 1 ? '(solo, mide tu media)' : ''}</button>
     ${recent ? `<h2>Últimas partidas</h2><div class="card"><table><tr><th>Fecha</th><th>Jugadores</th><th class="num">Legs</th><th class="num">Medias</th></tr>${recent}</table></div>` : ''}`;
 }
 
@@ -1053,6 +1136,7 @@ function render() {
   else if (ui.screen === 'drill') html = drillView();
   else html = { home: homeView, match: matchTabView, stats: statsView, settings: settingsView }[ui.tab]();
   $('#app').innerHTML = html;
+  if (ui.screen === 'match') cpuTick();
 }
 
 function askName(title, def = '') {
@@ -1177,7 +1261,7 @@ const actions = {
   rematch: () => {
     const m = saveMatch();
     // revancha: rota quién empieza
-    startMatch({ players: [...m.players.slice(1), m.players[0]], start: m.start, legs: m.legsToWin, doubleOut: m.doubleOut });
+    startMatch({ players: [...m.players.slice(1), m.players[0]], start: m.start, legs: m.legsToWin, doubleOut: m.doubleOut, cpu: m.cpu });
     return false;
   },
   // ajustes

@@ -187,6 +187,7 @@ button small { font-size: .55em; opacity: .75; margin-left: 2px; }
 /* Diana táctil y mapa de grupos */
 .boardwrap { border-radius: var(--radius); overflow: hidden; background: #000; }
 svg.board { display: block; width: 100%; aspect-ratio: 1.25; }
+svg.board.sq { aspect-ratio: 1; }
 svg.board.tap { aspect-ratio: 1; touch-action: none; cursor: crosshair; -webkit-user-select: none; user-select: none; }
 svg.board .nums { font-family: var(--display); }
 #taplabel { text-align: center; font: 400 1.8rem/1 var(--display); letter-spacing: .04em; min-height: 1.8rem; margin: 6px 0; color: var(--gold); }
@@ -219,3 +220,5 @@ svg.board .nums { font-family: var(--display); }
 .plan li { padding: 5px 0; border-bottom: 1px solid var(--line); }
 .plan li.now { color: var(--gold); font-weight: 700; }
 .plan li.done { color: var(--muted); }
+.cputurn .boardwrap { max-width: min(100%, 44vh); margin: 8px auto 0; }
+.grid4 button small { opacity: .7; font-size: .75em; }
