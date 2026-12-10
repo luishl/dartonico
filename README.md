@@ -45,3 +45,7 @@ Funciona sin conexión una vez instalada. Al cambiar archivos, sube la versión 
 
 Los objetivos de la tabla son el **nivel 1**. Suben solos: cuando la media de 5 sesiones jugadas en un nivel alcanza su objetivo, se pasa al siguiente (los niveles están en `levels` de cada ejercicio en `DRILLS`, `app.js`). La media en partidas X01 tiene sus propios niveles: 45 → 50 → 55 → 60 → 70.
 El nivel se calcula siempre a partir del historial guardado, así que se conserva al exportar e importar datos.
+
+## Juegos de dardos
+
+En Ajustes se añaden los juegos de dardos de cada jugador. El juego activo (selector en Entrenar y en la configuración de la partida) queda apuntado en cada ejercicio y partida. En Stats, «Comparativa de dardos» enseña la media con cada juego y, con al menos 5 sesiones con cada uno, dice si la diferencia es real (prueba t de Welch, |t| ≥ 2) o puede ser casualidad.

@@ -17,10 +17,10 @@ const $ = (sel) => document.querySelector(sel);
 function load() {
   try {
     const d = JSON.parse(localStorage.getItem(KEY));
-    if (d && Array.isArray(d.players)) return d;
+    if (d && Array.isArray(d.players)) return { sets: [], activeSet: {}, ...d };
   } catch (e) { /* datos corruptos o vacíos */ }
   const me = { id: uid(), name: 'Yo' };
-  return { v: 1, players: [me], me: me.id, games: [], drills: [], currentMatch: null, currentDrill: null };
+  return { v: 1, players: [me], me: me.id, games: [], drills: [], sets: [], activeSet: {}, currentMatch: null, currentDrill: null };
 }
 function save() {
   try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { alert('No se pudo guardar: ' + e.message); }
@@ -34,6 +34,20 @@ const ui = {
   pid: S.me,
   setup: { players: [S.me], start: 501, legs: 1, doubleOut: true },
 };
+// ---------- Juegos de dardos ----------
+// Cada jugador puede tener varios juegos. El activo se apunta en cada ejercicio y partida.
+const setsOf = (pid, all = false) => S.sets.filter((x) => x.pid === pid && (all || !x.archived));
+const setName = (id) => S.sets.find((x) => x.id === id)?.name ?? 'Sin indicar';
+function activeSet(pid) {
+  const id = S.activeSet[pid];
+  return setsOf(pid).some((x) => x.id === id) ? id : null;
+}
+function setSelect(pid) {
+  const sets = setsOf(pid);
+  if (!sets.length) return '';
+  const cur = activeSet(pid);
+  return `<select class="setsel" data-change="set" data-pid="${pid}"><option value="">🎯 Sin indicar</option>${sets.map((x) => `<option value="${x.id}" ${x.id === cur ? 'selected' : ''}>🎯 ${esc(x.name)}</option>`).join('')}</select>`;
+}
 const pname = (id) => S.players.find((p) => p.id === id)?.name ?? '¿?';
 
 function spark(vals, target) {
@@ -366,7 +380,7 @@ function drillInput(v) {
 }
 function drillView() {
   const c = S.currentDrill, D = DRILLS[c.key], st = drillState();
-  const head = `<div class="row spread"><div><h1 style="margin:0">${D.name}</h1><span class="muted small">${esc(pname(c.pid))} · ${D.skill}</span></div>
+  const head = `<div class="row spread"><div><h1 style="margin:0">${D.name}</h1><span class="muted small">${esc(pname(c.pid))}${c.set ? ' · 🎯 ' + esc(setName(c.set)) : ''} · ${D.skill}</span></div>
     <button class="ghost" data-action="drillquit">✕</button></div>
     <details><summary>Cómo se juega</summary><p class="small">${D.how}</p></details>`;
   if (st.done) {
@@ -506,7 +520,7 @@ function startMatch(cfg) {
   const n = cfg.players.length;
   S.currentMatch = {
     id: uid(), t: Date.now(), start: cfg.start, doubleOut: cfg.doubleOut, legsToWin: cfg.legs,
-    players: [...cfg.players], legsWon: Array(n).fill(0), legs: [{ starter: 0, visits: [], winner: null }], finished: false, winner: null,
+    players: [...cfg.players], sets: cfg.players.map((pid) => activeSet(pid)), legsWon: Array(n).fill(0), legs: [{ starter: 0, visits: [], winner: null }], finished: false, winner: null,
   };
   ui.screen = 'match';
   ui.kp = '';
@@ -567,7 +581,10 @@ function homeView() {
       <span class="muted">${sm.n ? (sm.ls.max ? 'Nv. máx.' : `Nv. ${sm.ls.level}`) + ' · ' : ''}Obj. ${cmp(D)}${sm.target}</span></div>
       ${sm.n ? `<div class="bar"><i style="width:${Math.min(100, sm.progress * 100)}%"></i></div>` : ''}</div>`;
   }).join('');
-  return `<div class="row spread"><h1>Entrenar</h1>${playerSelect('pid', pid)}</div>
+  const setBar = setsOf(pid).length
+    ? `<div class="row spread" style="margin:-4px 0 12px"><span class="muted small">Entrenas con</span>${setSelect(pid)}</div>`
+    : `<p class="small muted" style="margin:-4px 0 12px">¿Tienes varios juegos de dardos? Añádelos en Ajustes y la app te dirá con cuál rindes mejor.</p>`;
+  return `<div class="row spread"><h1>Entrenar</h1>${playerSelect('pid', pid)}</div>${setBar}
     ${resume}
     <div class="card" style="border-left-color:var(--red)">
       <span class="tag warn">Foco de hoy</span><h3 style="margin-top:6px">${fD.name}</h3><p class="small muted">${why}</p>
@@ -603,11 +620,63 @@ function matchTabView() {
       const i = st.players.indexOf(p.id);
       return `<button class="${i >= 0 ? 'sel' : ''}" data-action="setupPlayer" data-id="${p.id}">${i >= 0 ? i + 1 + '. ' : ''}${esc(p.name)}</button>`;
     }).join('')}<button data-action="addPlayer">＋ Añadir</button></div>
+    ${st.players.filter((pid) => setsOf(pid).length).map((pid) => `<div class="row spread small" style="margin-top:6px"><span>${esc(pname(pid))} juega con</span>${setSelect(pid)}</div>`).join('')}
     <h2>Puntos</h2><div class="grid3">${opt('start', 301, '301')}${opt('start', 501, '501')}${opt('start', 701, '701')}</div>
     <h2>Legs</h2><div class="grid4">${opt('legs', 1, '1')}${opt('legs', 2, 'Mejor 3')}${opt('legs', 3, 'Mejor 5')}${opt('legs', 4, 'Mejor 7')}</div>
     <h2>Salida</h2><div class="grid2">${opt('doubleOut', true, 'Double out')}${opt('doubleOut', false, 'Straight out')}</div>
     <button class="primary block" style="margin-top:16px" data-action="matchstart" ${st.players.length ? '' : 'disabled'}>Empezar ${st.players.length === 1 ? '(solo, mide tu media)' : ''}</button>
     ${recent ? `<h2>Últimas partidas</h2><div class="card"><table><tr><th>Fecha</th><th>Jugadores</th><th class="num">Legs</th><th class="num">Medias</th></tr>${recent}</table></div>` : ''}`;
+}
+
+function meanVar(v) {
+  const n = v.length, m = sum(v) / n;
+  return { n, m, v: n > 1 ? sum(v.map((x) => (x - m) ** 2)) / (n - 1) : 0 };
+}
+// Compara el mejor juego con el segundo. Prueba t de Welch aproximada: con |t| ≥ 2
+// la diferencia difícilmente es casualidad.
+function setVerdict(a, b, better, unit) {
+  const MIN = 5;
+  if (a.n < MIN || b.n < MIN) return `<span class="muted">Faltan datos: mínimo ${MIN} sesiones con cada juego (llevas ${a.n} y ${b.n}).</span>`;
+  const diff = Math.abs(a.m - b.m), se = Math.sqrt(a.v / a.n + b.v / b.n);
+  const t = se ? diff / se : diff ? Infinity : 0;
+  const worse = Math.abs(b.m) || 1;
+  const p = Math.round((100 * diff) / worse);
+  return t >= 2
+    ? `<b style="color:var(--green-text)">✔ Rindes mejor con ${esc(setName(a.id))}</b> <span class="muted">(${better === 'high' ? '+' : '−'}${f1(diff)} ${unit}, ${p}%)</span>`
+    : `<span class="muted">Sin diferencia clara todavía (${f1(diff)} ${unit}). Sigue alternando.</span>`;
+}
+function setsCompareView(pid) {
+  const sets = setsOf(pid, true);
+  if (!sets.length) return '';
+  const ids = [...sets.map((x) => x.id), null];
+  const rows = [{
+    name: 'Partidas X01', sub: 'media por partida', better: 'high', unit: 'de media',
+    data: ids.map((id) => ({ id, vals: x01Stats(pid, S.games.filter((g) => { const i = g.players.indexOf(pid); return i >= 0 && (g.sets?.[i] ?? null) === id; })).avgs })),
+  }];
+  for (const [k, D] of Object.entries(DRILLS)) {
+    const hist = drillHistory(k, pid);
+    rows.push({ name: D.name, sub: D.sub, better: D.better, unit: D.unit, data: ids.map((id) => ({ id, vals: hist.filter((d) => (d.set ?? null) === id).map((d) => d.score) })) });
+  }
+  const cards = rows.map((r) => {
+    const ent = r.data.filter((d) => d.vals.length).map((d) => ({ id: d.id, ...meanVar(d.vals) }));
+    if (!ent.some((e) => e.id)) return '';
+    const named = ent.filter((e) => e.id).sort((a, b) => (r.better === 'high' ? b.m - a.m : a.m - b.m));
+    const top = Math.max(...ent.map((e) => (r.better === 'high' ? Math.max(e.m, 0) : 1 / Math.max(e.m, 1))));
+    const lines = [...named, ...ent.filter((e) => !e.id)].map((e) => {
+      const w = top ? (100 * (r.better === 'high' ? Math.max(e.m, 0) : 1 / Math.max(e.m, 1))) / top : 0;
+      return `<div class="setrow ${e.id ? '' : 'muted'}"><div class="row spread small"><span>${e.id ? '🎯 ' : ''}${esc(setName(e.id))}</span><span><b>${f1(e.m)}</b> <span class="muted">· ${e.n} ${r.name === 'Partidas X01' ? 'partidas' : 'sesiones'}</span></span></div>
+        <div class="bar"><i style="width:${w}%"></i></div></div>`;
+    }).join('');
+    const verdict = named.length >= 2 ? `<p class="small" style="margin-top:8px">${setVerdict(named[0], named[1], r.better, r.unit)}</p>` : '';
+    return `<div class="card"><h3>${r.name}</h3><div class="muted small">${r.sub} · ${r.better === 'high' ? 'más es mejor' : 'menos es mejor'}</div>${lines}${verdict}</div>`;
+  }).join('');
+  return `<h2>Comparativa de dardos</h2>
+    <details class="card"><summary><b>Cómo comparar bien dos juegos</b></summary><ul class="tips small">
+      <li>Usa el mismo ejercicio con los dos: <b>Puntos al 20</b> es el mejor para esto, o un 501 en solitario.</li>
+      <li>Alterna el juego en cada sesión, el mismo día. Si un día juegas solo con uno, el cansancio o el día bueno cuentan como «mérito» del dardo.</li>
+      <li>Haz al menos 5 sesiones con cada uno. Aquí verás si la diferencia es real o casualidad.</li>
+      <li>Dale una o dos semanas a un juego nuevo: los primeros días suele rendir peor solo por la costumbre.</li></ul></details>
+    ${cards || '<p class="muted">Aún no hay sesiones guardadas con un juego de dardos seleccionado.</p>'}`;
 }
 
 function statsView() {
@@ -636,7 +705,8 @@ function statsView() {
           <div class="bar"><i style="width:${Math.min(100, ls.progress * 100)}%"></i></div>${spark(r.avgs.slice(-30), ls.target)}</div>`;
       })()}`
       : '<p class="muted">Aún no hay partidas guardadas.</p>'}
-    <h2>Entrenamiento</h2>${drills || '<p class="muted">Aún no hay ejercicios guardados.</p>'}`;
+    <h2>Entrenamiento</h2>${drills || '<p class="muted">Aún no hay ejercicios guardados.</p>'}
+    ${setsCompareView(pid)}`;
 }
 
 function settingsView() {
@@ -645,6 +715,11 @@ function settingsView() {
     ${S.players.map((p) => `<div class="card row spread"><span>${esc(p.name)} ${p.id === S.me ? '<span class="tag ok">tú</span>' : ''}</span>
       <span class="row"><button data-action="renamePlayer" data-id="${p.id}">✎</button>${p.id === S.me ? '' : `<button data-action="setMe" data-id="${p.id}">Soy yo</button>`}</span></div>`).join('')}
     <button class="block" data-action="addPlayer">＋ Añadir jugador</button>
+    <div class="row spread"><h2>Juegos de dardos</h2>${playerSelect('pid', ui.pid)}</div>
+    <p class="small muted">Ponles un nombre que los distinga (marca, peso, punta…). Lo que juegues queda apuntado con el juego activo.</p>
+    ${setsOf(ui.pid).map((x) => `<div class="card row spread"><span>🎯 ${esc(x.name)} ${x.id === activeSet(ui.pid) ? '<span class="tag ok">activo</span>' : ''}</span>
+      <span class="row">${x.id === activeSet(ui.pid) ? '' : `<button data-action="useSet" data-id="${x.id}">Usar</button>`}<button data-action="renameSet" data-id="${x.id}">✎</button><button data-action="archiveSet" data-id="${x.id}">🗑</button></span></div>`).join('')}
+    <button class="block" data-action="addSet">＋ Añadir juego de dardos</button>
     <h2>Copia de seguridad</h2>
     <p class="small muted">Los datos se guardan solo en este dispositivo. Exporta de vez en cuando para no perderlos.</p>
     <div class="grid2"><button data-action="export">Exportar</button><button data-action="import">Importar</button></div>
@@ -689,7 +764,7 @@ const actions = {
   // ejercicios
   drillstart: (d) => {
     if (S.currentDrill && S.currentDrill.inputs.length && !confirm('Hay un ejercicio a medias. ¿Descartarlo y empezar otro?')) return;
-    S.currentDrill = { key: d.k, pid: ui.pid, cfg: DRILLS[d.k].init?.() ?? DRILLS[d.k].cfg ?? {}, inputs: [], t: Date.now() };
+    S.currentDrill = { key: d.k, pid: ui.pid, set: activeSet(ui.pid), cfg: DRILLS[d.k].init?.() ?? DRILLS[d.k].cfg ?? {}, inputs: [], t: Date.now() };
     ui.screen = 'drill'; ui.kp = ''; save(); window.scrollTo(0, 0);
   },
   din: (d) => drillInput(Number(d.v)),
@@ -702,7 +777,7 @@ const actions = {
   drillsave: () => {
     const c = S.currentDrill, st = drillState();
     const before = drillSummary(c.key, c.pid).ls;
-    S.drills.push({ id: uid(), key: c.key, pid: c.pid, t: Date.now(), score: st.score, darts: c.inputs.length, cfg: { ...c.cfg, qs: undefined }, detail: DRILLS[c.key].detail?.(st) });
+    S.drills.push({ id: uid(), key: c.key, pid: c.pid, set: c.set ?? null, t: Date.now(), score: st.score, darts: c.inputs.length, cfg: { ...c.cfg, qs: undefined }, detail: DRILLS[c.key].detail?.(st) });
     S.currentDrill = null; ui.screen = null; ui.tab = 'home'; save();
     const D = DRILLS[c.key], after = drillSummary(c.key, c.pid).ls;
     if (after.lvl > before.lvl) {
@@ -744,6 +819,23 @@ const actions = {
   },
   // ajustes
   renamePlayer: (d) => { const p = S.players.find((x) => x.id === d.id); const n = askName('Nuevo nombre', p.name); if (n) { p.name = n; save(); } },
+  addSet: () => {
+    const n = askName(`Nombre del juego de dardos de ${pname(ui.pid)} (p. ej. «Tungsteno 22 g»)`);
+    if (!n) return;
+    const x = { id: uid(), pid: ui.pid, name: n, t: Date.now() };
+    S.sets.push(x);
+    if (!activeSet(ui.pid)) S.activeSet[ui.pid] = x.id;
+    save();
+  },
+  useSet: (d) => { S.activeSet[ui.pid] = d.id; save(); },
+  renameSet: (d) => { const x = S.sets.find((y) => y.id === d.id); const n = askName('Nuevo nombre', x.name); if (n) { x.name = n; save(); } },
+  archiveSet: (d) => {
+    const x = S.sets.find((y) => y.id === d.id);
+    if (!confirm(`¿Quitar «${x.name}» de la lista? Su historial se conserva en las estadísticas.`)) return;
+    x.archived = true;
+    if (S.activeSet[x.pid] === x.id) S.activeSet[x.pid] = null;
+    save();
+  },
   setMe: (d) => { S.me = d.id; ui.pid = d.id; save(); },
   export: () => {
     const blob = new Blob([JSON.stringify({ ...S, currentDrill: null }, null, 1)], { type: 'application/json' });
@@ -779,13 +871,14 @@ document.addEventListener('click', (e) => {
 });
 document.addEventListener('change', (e) => {
   if (e.target.dataset.change === 'pid') { ui.pid = e.target.value; render(); }
+  if (e.target.dataset.change === 'set') { S.activeSet[e.target.dataset.pid] = e.target.value || null; save(); render(); }
   if (e.target.id === 'importFile' && e.target.files[0]) {
     e.target.files[0].text().then((txt) => {
       try {
         const d = JSON.parse(txt);
         if (!Array.isArray(d.players) || !Array.isArray(d.games) || !Array.isArray(d.drills)) throw new Error('formato no válido');
         if (!confirm(`Importar ${d.games.length} partidas y ${d.drills.length} ejercicios? Sustituye los datos actuales.`)) return;
-        S = { ...d, currentDrill: null, currentMatch: d.currentMatch ?? null };
+        S = { sets: [], activeSet: {}, ...d, currentDrill: null, currentMatch: d.currentMatch ?? null };
         ui.pid = S.me; ui.setup.players = [S.me]; save(); render();
       } catch (err) { toast('No se pudo importar: ' + err.message); }
     });

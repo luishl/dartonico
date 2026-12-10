@@ -177,3 +177,8 @@ button small { font-size: .55em; opacity: .75; margin-left: 2px; }
 /* Puntos al 20: botonera con la forma de la diana (5 · 20 · 1) */
 .board3 { display: grid; grid-template-columns: 1fr 1.3fr 1fr; gap: 6px; }
 .board3 button { min-height: 60px; font: 400 1.7rem/1 var(--display); letter-spacing: .04em; }
+
+/* Juegos de dardos */
+.setsel { max-width: 62%; font: 600 .9rem/1.2 Figtree, sans-serif; color: var(--text); }
+.setrow { margin-top: 10px; }
+.setrow .bar { margin-top: 4px; }
