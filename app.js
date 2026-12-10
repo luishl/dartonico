@@ -349,6 +349,7 @@ const DRILLS = {
     how: 'Del T1 al T20, solo valen los triples. Más difícil: úsalo cuando el reloj normal te salga por debajo de 45 dardos.',
   },
   quiz: {
+    timed: true,
     name: 'Quiz de cierres', sub: '20 preguntas · sin diana', skill: 'Sin diana',
     better: 'high', levels: [18, 19, 20], unit: 'aciertos',
     how: 'Para practicar sin diana: sale una puntuación y eliges el mejor cierre entre 4 opciones. Las incorrectas no suman bien, no terminan en doble o gastan más dardos de los necesarios. Las rutas buenas preparan con sencillos cuando se puede y buscan dobles «cómodos» (D20, D16, D8): si caes en el sencillo, te sigue quedando doble.',
@@ -361,16 +362,25 @@ const DRILLS = {
     feedback(st) {
       if (!st.prev) return '';
       const { q, a } = st.prev;
+      const t = S.currentDrill?.times?.[st.n - 1], ts = t != null ? ` <span class="muted small">· ${f1(t)} s</span>` : '';
       return a === q.ok
-        ? `<p class="quiz-fb ok">✔ ${q.n}: ${q.opts[q.ok]}</p>`
+        ? `<p class="quiz-fb ok">✔ ${q.n}: ${q.opts[q.ok]}${ts}</p>`
         : `<p class="quiz-fb ko">✘ ${q.n}: era <b>${q.opts[q.ok]}</b><br><span class="small">${q.opts[a]}: ${quizWhy(q.n, q.opts[a])}</span></p>`;
     },
     render(st) {
       return `${this.feedback(st)}<div class="big-target">${st.q.n}</div>
-        <p class="muted" style="text-align:center">Pregunta ${st.n + 1}/${st.total} · Aciertos ${st.ok}</p>
+        <p class="muted" style="text-align:center">Pregunta ${st.n + 1}/${st.total} · Aciertos ${st.ok}${quizAvg(S.currentDrill.times) != null ? ` · ${f1(quizAvg(S.currentDrill.times))} s de media` : ''}</p>
         <div class="quiz-opts">${st.q.opts.map((o, i) => `<button data-action="din" data-v="${i}">${o}</button>`).join('')}</div>`;
     },
-    detail: (st) => `${st.ok}/${st.total} aciertos`,
+    detail: (st) => `${st.ok}/${st.total} aciertos${quizAvg(S.currentDrill?.times) != null ? ` · ${f1(quizAvg(S.currentDrill.times))} s por respuesta` : ''}`,
+    // Evolución del tiempo de respuesta en Stats (menos es mejor).
+    extra(list) {
+      const secs = list.map((d) => d.sec).filter((x) => x != null);
+      if (!secs.length) return '';
+      const last5 = secs.slice(-5);
+      return `<div class="row spread small" style="margin-top:8px"><span>⏱ Tiempo por respuesta</span><span>Últ. <b>${f1(secs[secs.length - 1])} s</b> · Mejor <b>${f1(Math.min(...secs))} s</b> · Media 5 <b>${f1(sum(last5) / last5.length)} s</b></span></div>
+        ${spark(secs.slice(-30), null)}<p class="muted small" style="margin:2px 0 0">Cuanto más baja la línea, más rápido decides el cierre.</p>`;
+    },
     say: (st) => (st.prev.a === st.prev.q.ok ? 'Correcto' : `No. Era ${st.prev.q.opts[st.prev.q.ok].split(' ').map(spoken).join(', ')}`) + (st.done ? `. Terminado: ${st.ok} de ${st.total}` : ''),
   },
 };
@@ -381,6 +391,13 @@ Object.assign(DRILLS, TRAINING, GAMES); // training.js y games.js
   .forEach((k) => { const D = DRILLS[k]; delete DRILLS[k]; DRILLS[k] = D; });
 
 // ---------- Quiz de cierres ----------
+// Tiempo de respuesta: desde que se ve la pregunta hasta que se toca una opción.
+// Más de 60 s cuenta como pausa y no entra en la media.
+const QUIZ_PAUSE = 60;
+function quizAvg(times) {
+  const t = (times || []).filter((x) => x != null);
+  return t.length ? sum(t) / t.length : null;
+}
 const SEGMENTS = Array.from({ length: 20 }, (_, i) => [String(i + 1), 'D' + (i + 1), 'T' + (i + 1)]).flat().concat('25', 'Bull');
 function segVal(l) {
   if (l === 'Bull') return 50;
@@ -521,6 +538,12 @@ function drillInput(v, pos = null) {
   c.pos = c.pos || [];
   while (c.pos.length < c.inputs.length) c.pos.push(null);
   c.pos.length = c.inputs.length;
+  if (D.timed) {
+    c.times = (c.times || []).slice(0, c.inputs.length);
+    while (c.times.length < c.inputs.length) c.times.push(null);
+    const secs = ui.shownAt ? (Date.now() - ui.shownAt) / 1000 : null;
+    c.times.push(secs != null && secs <= QUIZ_PAUSE ? Math.round(secs * 10) / 10 : null);
+  }
   c.inputs.push(v);
   c.pos.push(pos);
   save();
@@ -549,6 +572,10 @@ function drillView() {
       <p>${!sm.n ? '¡Primera marca registrada!' : better ? '🔥 ¡Nuevo récord!' : `Récord: ${sm.best} · Media últimas 5: ${f1(sm.avg5)}`}</p>
       <p class="muted small">${levelLabel(sm.ls)} · objetivo ${cmp(D)} ${sm.target} ${D.unit} de media en ${LEVEL_WINDOW} sesiones (llevas ${Math.min(sm.ls.winN, LEVEL_WINDOW)} en este nivel)</p></div>
       <div class="grid2"><button data-action="dundo">Deshacer último</button><button class="primary" data-action="drillsave">Guardar</button></div>`;
+  }
+  if (D.timed) { // el reloj arranca cuando aparece cada pregunta nueva
+    const key = `${c.t}:${c.inputs.length}`;
+    if (ui.shownKey !== key) { ui.shownKey = key; ui.shownAt = Date.now(); }
   }
   return `${head}<div style="margin-top:8px">${D.render(st)}</div>
     <div class="row" style="margin-top:10px"><button class="grow" data-action="dundo" ${c.inputs.length ? '' : 'disabled'}>↶ Deshacer</button></div>`;
@@ -953,7 +980,7 @@ function statsView() {
       <div class="row spread small"><span>Últ. <b>${sm.last}</b></span><span>Récord <b>${sm.best}</b></span><span>Media 5 <b>${f1(sm.avg5)}</b></span></div>
       <div class="row spread small" style="margin-top:4px"><span class="tag ${sm.ls.max ? 'ok' : 'warn'}">${levelLabel(sm.ls)}</span><span class="muted">Obj. ${cmp(D)}${sm.target} · ${Math.min(sm.ls.winN, LEVEL_WINDOW)}/${LEVEL_WINDOW} sesiones</span></div>
       <div class="bar"><i style="width:${Math.min(100, sm.ls.progress * 100)}%"></i></div>
-      ${spark(sm.sc.slice(-30), sm.target)}</div>`;
+      ${spark(sm.sc.slice(-30), sm.target)}${D.extra ? D.extra(sm.list) : ''}</div>`;
   }).join('');
   return `<div class="row spread"><h1>Estadísticas</h1>${playerSelect('pid', pid)}</div>
     <h2>Partidas X01</h2>
@@ -1044,7 +1071,7 @@ const actions = {
     ui.screen = 'drill'; ui.kp = ''; save(); window.scrollTo(0, 0);
   },
   din: (d) => drillInput(Number(d.v)),
-  dundo: () => { const c = S.currentDrill; c.inputs.pop(); if (c.pos && c.pos.length > c.inputs.length) c.pos.length = c.inputs.length; save(); },
+  dundo: () => { const c = S.currentDrill; c.inputs.pop(); if (c.pos && c.pos.length > c.inputs.length) c.pos.length = c.inputs.length; if (c.times) c.times.length = Math.min(c.times.length, c.inputs.length); save(); },
   voicetoggle: () => { S.prefs = S.prefs || {}; S.prefs.voice = { ...voicePrefs(), on: !voicePrefs().on }; save(); if (!S.prefs.voice.on && canSpeak()) speechSynthesis.cancel(); },
   voiceset: (d) => { S.prefs = S.prefs || {}; S.prefs.voice = { ...voicePrefs(), [d.f]: ['on', 'emph'].includes(d.f) ? d.v === 'true' : Number(d.v) }; save(); },
   voicetest: () => { say([scoreCall(180), { text: 'Pepe, te quedan 40' }], { force: true }); return false; },
@@ -1063,7 +1090,7 @@ const actions = {
       return r;
     }
     const before = drillSummary(c.key, c.pid).ls;
-    S.drills.push({ id: uid(), key: c.key, pid: c.pid, set: c.set ?? null, t: Date.now(), score: st.score, darts: c.inputs.length, pos: c.pos?.some(Boolean) ? c.pos.map((p) => p && [+p[0].toFixed(4), +p[1].toFixed(4)]) : undefined, cfg: { ...c.cfg, qs: undefined }, detail: DRILLS[c.key].detail?.(st) });
+    S.drills.push({ id: uid(), key: c.key, pid: c.pid, set: c.set ?? null, t: Date.now(), score: st.score, darts: c.inputs.length, pos: c.pos?.some(Boolean) ? c.pos.map((p) => p && [+p[0].toFixed(4), +p[1].toFixed(4)]) : undefined, cfg: { ...c.cfg, qs: undefined }, detail: DRILLS[c.key].detail?.(st), sec: DRILLS[c.key].timed && quizAvg(c.times) != null ? Math.round(quizAvg(c.times) * 10) / 10 : undefined });
     const inPlan = planOn(c.pid) && S.plan.keys[S.plan.i] === c.key;
     S.currentDrill = null; ui.screen = null; ui.tab = 'home'; save();
     const D = DRILLS[c.key], after = drillSummary(c.key, c.pid).ls;

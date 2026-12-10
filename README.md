@@ -56,6 +56,10 @@ Funciona sin conexión una vez instalada. Al cambiar archivos, sube la versión 
 Los objetivos de la tabla son el **nivel 1**. Suben solos: cuando la media de 5 sesiones jugadas en un nivel alcanza su objetivo, se pasa al siguiente (los niveles están en `levels` de cada ejercicio en `DRILLS`, `app.js`). La media en partidas X01 tiene sus propios niveles: 45 → 50 → 55 → 60 → 70.
 El nivel se calcula siempre a partir del historial guardado, así que se conserva al exportar e importar datos.
 
+## Tiempo de respuesta en el quiz
+
+El quiz de cierres mide cuánto tardas en cada pregunta, desde que aparece hasta que tocas una opción (más de 60 s cuenta como pausa y no entra en la media). Se ve tras cada respuesta, en el resultado y en Stats, con una gráfica de la media por sesión.
+
 ## Sesión guiada
 
 En Entrenar, «Sesión guiada» encadena los ejercicios del día: reloj para calentar, el foco (lo más flojo respecto a su objetivo), Puntos al 20, Bob's 27 y escalera (o Catch 40 cuando la escalera pasa de 60). Si no has hecho Primeros 9 ni JDC en la última semana, añade Primeros 9. Al guardar cada uno arranca el siguiente; la sesión se guarda y se puede seguir si se cierra la app (dura hasta el final del día).
