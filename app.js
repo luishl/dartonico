@@ -84,6 +84,34 @@ function slots(labels) {
   return `<div class="slots ${labels.length === 3 ? 'full' : ''}">${[0, 1, 2].map((i) => `<span class="${labels[i] != null ? 'on' : ''}${i === labels.length - 1 ? ' new' : ''}">${labels[i] ?? ''}</span>`).join('')}</div>`;
 }
 
+// ---------- Voz (síntesis de voz del propio móvil) ----------
+const voicePrefs = () => ({ on: true, rate: 1.1, voice: '', ...(S.prefs?.voice || {}) });
+const canSpeak = () => 'speechSynthesis' in window;
+function spanishVoices() {
+  if (!canSpeak()) return [];
+  return speechSynthesis.getVoices().filter((v) => v.lang.toLowerCase().startsWith('es'))
+    .sort((a, b) => (b.lang === 'es-ES') - (a.lang === 'es-ES') || a.name.localeCompare(b.name));
+}
+function say(text, force = false) {
+  const vp = voicePrefs();
+  if (!text || !canSpeak() || (!vp.on && !force)) return;
+  speechSynthesis.cancel(); // la frase nueva corta la anterior: nunca se acumulan
+  const u = new SpeechSynthesisUtterance(text);
+  const v = spanishVoices().find((x) => x.voiceURI === vp.voice) || spanishVoices()[0];
+  if (v) u.voice = v;
+  u.lang = v?.lang || 'es-ES';
+  u.rate = vp.rate;
+  speechSynthesis.speak(u);
+}
+if (canSpeak()) speechSynthesis.onvoiceschanged = () => { if (ui.tab === 'settings' && !ui.screen) render(); };
+// Cómo se pronuncia un objetivo o un dardo: «T20» → «triple 20».
+function spoken(label) {
+  if (label == null) return '';
+  if (/bull/i.test(label)) return label.startsWith('D') ? 'bull' : label === '25' ? '25' : 'bull';
+  return String(label).replace(/^T(\d+)/, 'triple $1').replace(/^D(\d+)/, 'doble $1');
+}
+const voiceBtn = () => (canSpeak() ? `<button class="ghost" data-action="voicetoggle" aria-label="Voz">${voicePrefs().on ? '🔊' : '🔇'}</button>` : '');
+
 // ---------- Entrada tocando la diana ----------
 const boardMode = () => (S.prefs?.input ?? 'board') === 'board';
 // Posiciones de los dardos de la tirada (mismo criterio que visitOf).
@@ -151,6 +179,12 @@ function atc(mode) {
         ${btns}${toBoardBtn}`;
     },
     detail: (st) => `${pct(st.hits, st.darts)} de acierto`,
+    say(st, v) {
+      if (st.done) return `¡Terminado! ${st.darts} dardos`;
+      if (!v) return 'Fallo';
+      const extra = mode === 'B' && v > 1 && st.target !== 'Bull' ? `${v === 3 ? 'Triple' : 'Doble'}. ` : '';
+      return `${extra}${spoken(st.target)}`;
+    },
   };
 }
 
@@ -198,6 +232,11 @@ const DRILLS = {
         <button class="danger block" style="margin-top:6px" data-action="din" data-v="0">Fuera / otro número</button>${toBoardBtn}`;
     },
     detail: (st) => `media ${f1(st.avg)} · ${pct(st.in20, st.n)} en el 20 · ${st.t20} T20`,
+    say(st, v) {
+      const d = spoken(P20_LABEL[v]).replace('✘', 'fuera');
+      if (st.done) return `${d}. Terminado: ${st.score} puntos`;
+      return st.n % 3 === 0 ? `${d}. Tirada de ${sum(S.currentDrill.inputs.slice(-3))}` : d;
+    },
   },
   bob27: {
     name: "Bob's 27", sub: 'Dobles D1→D20→Bull', skill: 'Dobles',
@@ -219,6 +258,7 @@ const DRILLS = {
         <div class="grid4">${[0, 1, 2, 3].map((n) => `<button class="${n ? 'primary' : 'danger'}" data-action="din" data-v="${n}">${n}</button>`).join('')}</div>`;
     },
     detail: (st) => (st.dead ? `caído en ronda ${st.r}` : `completado · ${pct(st.hits, st.r * 3)} dobles`),
+    say: (st) => (st.dead ? `Eliminado con ${st.score} puntos` : st.done ? `Terminado: ${st.score} puntos` : `${st.score}. ${spoken(st.target)}`),
   },
   ladder: {
     name: 'Escalera de cierres', sub: 'Desde 41, 9 dardos por cierre', skill: 'Cierres',
@@ -248,6 +288,7 @@ const DRILLS = {
         ${keypad(`Puntos de la tirada`, [0, ['✔ Cerrado', st.rem]])}`;
     },
     detail: (st) => `${st.ok}/${st.total} cierres`,
+    say: (st) => (st.done ? `Terminado. Cierre máximo ${st.score}` : st.visits === 0 ? `Nuevo cierre: ${st.target}` : `Quedan ${st.rem}`),
   },
   atc_d: {
     name: 'Reloj de dobles', sub: 'D1→D20→Bull', skill: 'Dobles',
@@ -282,6 +323,7 @@ const DRILLS = {
         <div class="quiz-opts">${st.q.opts.map((o, i) => `<button data-action="din" data-v="${i}">${o}</button>`).join('')}</div>`;
     },
     detail: (st) => `${st.ok}/${st.total} aciertos`,
+    say: (st) => (st.prev.a === st.prev.q.ok ? 'Correcto' : `No. Era ${st.prev.q.opts[st.prev.q.ok].split(' ').map(spoken).join(', ')}`) + (st.done ? `. Terminado: ${st.ok} de ${st.total}` : ''),
   },
 };
 
@@ -429,12 +471,13 @@ function drillInput(v, pos = null) {
   c.inputs.push(v);
   c.pos.push(pos);
   save();
+  say(D.say?.(drillState(), v));
   render();
 }
 function drillView() {
   const c = S.currentDrill, D = DRILLS[c.key], st = drillState();
   const head = `<div class="row spread"><div><h1 style="margin:0">${D.name}</h1><span class="muted small">${esc(pname(c.pid))}${c.set ? ' · 🎯 ' + esc(setName(c.set)) : ''} · ${D.skill}</span></div>
-    <button class="ghost" data-action="drillquit">✕</button></div>
+    <span class="row">${voiceBtn()}<button class="ghost" data-action="drillquit">✕</button></span></div>
     ${!c.inputs.length && setsOf(c.pid).length ? `<div class="row spread" style="margin-top:8px"><span class="muted small">Juegas con</span>${setSelect(c.pid, c.set ?? null, 'drill')}</div>` : ''}
     <details><summary>Cómo se juega</summary><p class="small">${D.how}</p></details>`;
   if (st.done) {
@@ -508,6 +551,11 @@ function x01Submit(s) {
   }
   leg.visits.push({ pi, s, bust, d: 3, rem });
   save();
+  // Como un árbitro: la puntuación y, si el siguiente está en zona de cierre, lo que le queda.
+  const nxt = curPi(m), nrem = remaining(m, leg, nxt);
+  const who = m.players.length > 1 ? `${pname(m.players[nxt])}, te quedan` : 'Te quedan';
+  const onFinish = nrem <= 170 && (!m.doubleOut || Checkout.suggest(nrem));
+  say(`${bust ? 'Bust' : s === 180 ? '¡Ciento ochenta!' : s}${onFinish ? `. ${who} ${nrem}` : ''}`);
   render();
 }
 function x01Finish(s, d) {
@@ -519,6 +567,9 @@ function x01Finish(s, d) {
   if (m.legsWon[pi] >= m.legsToWin) { m.finished = true; m.winner = pi; }
   else m.legs.push({ starter: (leg.starter + 1) % m.players.length, visits: [], winner: null });
   save();
+  const legDarts = sum(leg.visits.filter((v) => v.pi === pi).map((v) => v.d));
+  const name = pname(m.players[pi]);
+  say(m.players.length === 1 ? `Juego. ${legDarts} dardos` : m.finished ? `Juego y partida. Gana ${name}` : `Juego. Leg para ${name}`);
   render();
 }
 function x01Undo() {
@@ -553,7 +604,7 @@ function matchView() {
   }).join('');
   const curRem = remaining(m, leg, cur);
   return `<div class="row spread"><span class="muted small">${m.start} · ${m.doubleOut ? 'Double out' : 'Straight out'} · Al mejor de ${m.legsToWin * 2 - 1} · Leg ${m.legs.length}</span>
-      <button class="ghost" data-action="matchexit">Menú</button></div>
+      <span class="row">${voiceBtn()}<button class="ghost" data-action="matchexit">Menú</button></span></div>
     <div class="players">${cards}</div>
     ${keypad(`Turno de ${esc(pname(m.players[cur]))}`, [0, 26, 41, 45, 60, 81, 85, 100, 140, 180])}
     <div class="grid2" style="margin-top:8px"><button data-action="x01undo">↶ Deshacer</button>
@@ -823,6 +874,16 @@ function settingsView() {
     ${setsOf(ui.pid).map((x) => `<div class="card row spread"><span>🎯 ${esc(x.name)} ${x.id === activeSet(ui.pid) ? '<span class="tag ok">activo</span>' : ''}</span>
       <span class="row">${x.id === activeSet(ui.pid) ? '' : `<button data-action="useSet" data-id="${x.id}">Usar</button>`}<button data-action="renameSet" data-id="${x.id}">✎</button><button data-action="archiveSet" data-id="${x.id}">🗑</button></span></div>`).join('')}
     <button class="block" data-action="addSet">＋ Añadir juego de dardos</button>
+    <h2>Voz</h2>
+    ${canSpeak() ? (() => {
+      const vp = voicePrefs(), voices = spanishVoices();
+      return `<p class="small muted">Canta los puntos al marcar cada dardo o tirada. Usa la voz del propio móvil y funciona sin conexión.</p>
+      <div class="grid2">${[[true, '🔊 Activada'], [false, '🔇 Desactivada']].map(([on, l]) => `<button class="${vp.on === on ? 'sel' : ''}" data-action="voiceset" data-f="on" data-v="${on}">${l}</button>`).join('')}</div>
+      ${voices.length ? `<div class="row spread" style="margin-top:8px"><span class="small muted">Voz</span><select data-change="voice" style="max-width:70%">${voices.map((v) => `<option value="${esc(v.voiceURI)}" ${v.voiceURI === (vp.voice || voices[0].voiceURI) ? 'selected' : ''}>${esc(v.name)} (${v.lang})</option>`).join('')}</select></div>`
+        : '<p class="small muted">Tu móvil no ofrece voces en español todavía; se usará la voz por defecto. En Android puedes instalarlas en Ajustes → Idioma → Síntesis de voz.</p>'}
+      <div class="grid3" style="margin-top:8px">${[[0.9, 'Lenta'], [1.1, 'Normal'], [1.35, 'Rápida']].map(([r, l]) => `<button class="${vp.rate === r ? 'sel' : ''}" data-action="voiceset" data-f="rate" data-v="${r}">${l}</button>`).join('')}</div>
+      <button class="block" style="margin-top:8px" data-action="voicetest">▶ Probar: «Ciento ochenta»</button>`;
+    })() : '<p class="small muted">Este navegador no permite voz.</p>'}
     <h2>Copia de seguridad</h2>
     <p class="small muted">Los datos se guardan solo en este dispositivo. Exporta de vez en cuando para no perderlos.</p>
     <div class="grid2"><button data-action="export">Exportar</button><button data-action="import">Importar</button></div>
@@ -872,6 +933,9 @@ const actions = {
   },
   din: (d) => drillInput(Number(d.v)),
   dundo: () => { const c = S.currentDrill; c.inputs.pop(); if (c.pos && c.pos.length > c.inputs.length) c.pos.length = c.inputs.length; save(); },
+  voicetoggle: () => { S.prefs = S.prefs || {}; S.prefs.voice = { ...voicePrefs(), on: !voicePrefs().on }; save(); if (!S.prefs.voice.on && canSpeak()) speechSynthesis.cancel(); },
+  voiceset: (d) => { S.prefs = S.prefs || {}; S.prefs.voice = { ...voicePrefs(), [d.f]: d.f === 'on' ? d.v === 'true' : Number(d.v) }; save(); },
+  voicetest: () => { say('¡Ciento ochenta!', true); return false; },
   heatset: (d) => { ui.heatSet = d.id || ''; },
   inputmode: () => { S.prefs = S.prefs || {}; S.prefs.input = boardMode() ? 'buttons' : 'board'; save(); },
   drillquit: () => {
@@ -1009,6 +1073,7 @@ document.addEventListener('click', (e) => {
 });
 document.addEventListener('change', (e) => {
   if (e.target.dataset.change === 'pid') { ui.pid = e.target.value; render(); }
+  if (e.target.dataset.change === 'voice') { S.prefs = S.prefs || {}; S.prefs.voice = { ...voicePrefs(), voice: e.target.value }; save(); say('Hola, ¿echamos unos dardos?', true); }
   if (e.target.dataset.change === 'set') {
     const { pid, ctx, i } = e.target.dataset;
     let v = e.target.value || null;

@@ -54,3 +54,7 @@ En Ajustes se añaden los juegos de dardos de cada jugador. El juego activo (sel
 ## Diana táctil y mapa de grupos
 
 En Puntos al 20 y en los relojes se marca cada dardo tocando la diana (se puede arrastrar para afinar; se apunta al soltar). Se guarda la posición de cada dardo y en Stats, «Mapa de tus grupos», se ve la nube de dardos de las últimas 10 sesiones de Puntos al 20, el centro del grupo respecto al T20 y la dispersión media en mm, también por juego de dardos. El modo con botones sigue disponible («⌨ Botones»).
+
+## Voz
+
+La app canta los puntos con la síntesis de voz del propio móvil (`speechSynthesis`, sin conexión): la puntuación de cada tirada en X01 y lo que le queda al siguiente cuando está en zona de cierre, y cada dardo o el siguiente objetivo en los ejercicios. Se activa, se elige voz y velocidad en Ajustes, y se silencia con 🔊/🔇 en la propia pantalla de juego.
