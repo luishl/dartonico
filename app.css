@@ -183,3 +183,12 @@ button small { font-size: .55em; opacity: .75; margin-left: 2px; }
 .setrow { margin-top: 10px; }
 .setrow .bar { margin-top: 4px; }
 .pl .meta .setsel { max-width: 100%; padding: 4px 8px !important; font-size: .8rem; }
+
+/* Diana táctil y mapa de grupos */
+.boardwrap { border-radius: var(--radius); overflow: hidden; background: #000; }
+svg.board { display: block; width: 100%; aspect-ratio: 1.25; }
+svg.board.tap { aspect-ratio: 1; touch-action: none; cursor: crosshair; -webkit-user-select: none; user-select: none; }
+svg.board .nums { font-family: var(--display); }
+#taplabel { text-align: center; font: 400 1.8rem/1 var(--display); letter-spacing: .04em; min-height: 1.8rem; margin: 6px 0; color: var(--gold); }
+#taplabel.muted { font: 400 .95rem/1.8rem Figtree, sans-serif; letter-spacing: 0; color: var(--muted); }
+.big-target.compact { font-size: 3.4rem; margin: 2px 0 0; }

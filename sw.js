@@ -1,8 +1,8 @@
 // Service worker: cachea la app para que funcione sin conexión.
 // Sube CACHE cada vez que cambies archivos para forzar la actualización.
-const CACHE = 'dartonico-v7';
+const CACHE = 'dartonico-v9';
 const FILES = [
-  './', 'index.html', 'app.css', 'app.js', 'checkout.js',
+  './', 'index.html', 'app.css', 'app.js', 'checkout.js', 'board.js',
   'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png',
 ];
 

@@ -27,6 +27,7 @@ Funciona sin conexión una vez instalada. Al cambiar archivos, sube la versión 
 
 - `app.js` — estado, ejercicios, marcador X01, estadísticas y vistas.
 - `checkout.js` — calculadora de cierres (double out).
+- `board.js` — diana táctil: geometría real (mm) y dibujo SVG.
 - `sw.js` — service worker (offline).
 - `manifest.webmanifest`, `icons/` — instalación como app.
 
@@ -49,3 +50,7 @@ El nivel se calcula siempre a partir del historial guardado, así que se conserv
 ## Juegos de dardos
 
 En Ajustes se añaden los juegos de dardos de cada jugador. El juego activo (selector en Entrenar y en la configuración de la partida) queda apuntado en cada ejercicio y partida. En Stats, «Comparativa de dardos» enseña la media con cada juego y, con al menos 5 sesiones con cada uno, dice si la diferencia es real (prueba t de Welch, |t| ≥ 2) o puede ser casualidad.
+
+## Diana táctil y mapa de grupos
+
+En Puntos al 20 y en los relojes se marca cada dardo tocando la diana (se puede arrastrar para afinar; se apunta al soltar). Se guarda la posición de cada dardo y en Stats, «Mapa de tus grupos», se ve la nube de dardos de las últimas 10 sesiones de Puntos al 20, el centro del grupo respecto al T20 y la dispersión media en mm, también por juego de dardos. El modo con botones sigue disponible («⌨ Botones»).

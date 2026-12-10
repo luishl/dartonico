@@ -17,10 +17,10 @@ const $ = (sel) => document.querySelector(sel);
 function load() {
   try {
     const d = JSON.parse(localStorage.getItem(KEY));
-    if (d && Array.isArray(d.players)) return { sets: [], activeSet: {}, ...d };
+    if (d && Array.isArray(d.players)) return { sets: [], activeSet: {}, prefs: { input: 'board' }, ...d };
   } catch (e) { /* datos corruptos o vacíos */ }
   const me = { id: uid(), name: 'Yo' };
-  return { v: 1, players: [me], me: me.id, games: [], drills: [], sets: [], activeSet: {}, currentMatch: null, currentDrill: null };
+  return { v: 1, players: [me], me: me.id, games: [], drills: [], sets: [], activeSet: {}, prefs: { input: 'board' }, currentMatch: null, currentDrill: null };
 }
 function save() {
   try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { alert('No se pudo guardar: ' + e.message); }
@@ -84,6 +84,21 @@ function slots(labels) {
   return `<div class="slots ${labels.length === 3 ? 'full' : ''}">${[0, 1, 2].map((i) => `<span class="${labels[i] != null ? 'on' : ''}${i === labels.length - 1 ? ' new' : ''}">${labels[i] ?? ''}</span>`).join('')}</div>`;
 }
 
+// ---------- Entrada tocando la diana ----------
+const boardMode = () => (S.prefs?.input ?? 'board') === 'board';
+// Posiciones de los dardos de la tirada (mismo criterio que visitOf).
+function visitPos() {
+  const c = S.currentDrill, k = c.inputs.length;
+  if (!k) return [];
+  return (c.pos || []).slice(k % 3 === 0 ? k - 3 : k - (k % 3), k).filter(Boolean);
+}
+function boardBlock(view, missBtn) {
+  return `<div id="taplabel" class="muted">Toca donde ha caído el dardo</div>
+    <div class="boardwrap">${Board.svg(view, { darts: visitPos(), tap: true })}</div>
+    <div class="grid2" style="margin-top:6px">${missBtn}<button data-action="inputmode">⌨ Botones</button></div>`;
+}
+const toBoardBtn = '<button class="ghost block" style="margin-top:6px" data-action="inputmode">🎯 Marcar tocando la diana</button>';
+
 // mode: S (sencillos), D (dobles), T (triples) o B (con premio: S avanza 1, D 2, T 3).
 function atc(mode) {
   const targets = Array.from({ length: 20 }, (_, i) => (mode === 'D' || mode === 'T' ? mode : '') + (i + 1));
@@ -100,8 +115,32 @@ function atc(mode) {
       const hits = inp.filter((h) => h > 0).length;
       return { done: i >= targets.length, score: inp.length, i, darts: inp.length, hits, target: targets[i], total: targets.length, visit: visitOf(inp).map(label) };
     },
+    // Zona de la diana que se enseña: centrada en el número objetivo.
+    view(st) {
+      const n = st.i < 20 ? st.i + 1 : 25;
+      if (n === 25) return [0, 0, 0.32];
+      const [x, y] = Board.point(n, mode === 'D' ? 0.84 : 0.62);
+      return [x, y, 0.46];
+    },
+    fromHit(h, st) {
+      const tn = st.i < 20 ? st.i + 1 : 25;
+      if (mode === 'S') return h.n === tn ? 1 : 0;
+      if (mode === 'D') return tn === 25 ? (h.v === 50 ? 1 : 0) : h.n === tn && h.ring === 'D' ? 1 : 0;
+      if (mode === 'T') return h.n === tn && h.ring === 'T' ? 1 : 0;
+      if (tn === 25) return h.v === 50 ? 2 : h.n === 25 ? 1 : 0;
+      return h.n === tn ? { S: 1, D: 2, T: 3 }[h.ring] : 0;
+    },
+    preview(h, st) {
+      const v = this.fromHit(h, st);
+      return `${h.label} · ${!v ? '✘ Fallo' : mode === 'B' ? `✔ avanza ${v}` : '✔ Acierto'}`;
+    },
     render(st) {
       const b = (v, l, c = '') => `<button class="${c}" data-action="din" data-v="${v}">${l}</button>`;
+      if (boardMode()) {
+        return `<div class="big-target compact">${st.target}</div>${slots(st.visit)}
+          <p class="muted small" style="text-align:center">Objetivo ${st.i + 1}/${st.total} · ${st.darts} dardos · Acierto ${pct(st.hits, st.darts)}</p>
+          ${boardBlock(this.view(st), b(0, 'Fallo / fuera', 'danger'))}`;
+      }
       let btns;
       if (mode !== 'B') btns = `<div class="grid2">${b(0, 'Fallo', 'danger')}${b(1, 'Acierto', 'primary')}</div>`;
       else if (st.i < 20) btns = `<div class="grid4">${b(0, 'Fallo', 'danger')}${b(1, 'S<small>+1</small>')}${b(2, 'D<small>+2</small>', 'primary')}${b(3, 'T<small>+3</small>', 'primary')}</div>`;
@@ -109,7 +148,7 @@ function atc(mode) {
       return `<div class="big-target">${st.target}</div>
         ${slots(st.visit)}
         <p class="muted" style="text-align:center">Objetivo ${st.i + 1}/${st.total} · ${st.darts} dardos · Acierto ${pct(st.hits, st.darts)}</p>
-        ${btns}`;
+        ${btns}${toBoardBtn}`;
     },
     detail: (st) => `${pct(st.hits, st.darts)} de acierto`,
   };
@@ -132,14 +171,22 @@ const DRILLS = {
   p20: {
     name: 'Puntos al 20', sub: '30 dardos al T20', skill: 'Scoring / agrupación',
     better: 'high', levels: [450, 500, 550, 600, 660], unit: 'pts',
-    how: 'Apunta siempre al T20 durante 10 tiradas (30 dardos) y anota dónde cae cada dardo. Los botones están colocados como en la diana: 5 a la izquierda, 20 en el centro, 1 a la derecha. Cualquier otro número cuenta como Fuera (0): el objetivo es que el grupo no se salga del 20. 450 puntos equivalen a una media de 45 por tirada.',
+    how: 'Apunta siempre al T20 durante 10 tiradas (30 dardos) y anota dónde cae cada dardo. Toca en la diana el punto donde ha caído (o usa los botones, colocados como en la diana). Cualquier otro número cuenta como Fuera (0): el objetivo es que el grupo no se salga del 20. 450 puntos equivalen a una media de 45 por tirada.',
     compute(inp) {
       const total = sum(inp), n = inp.length;
       const in20 = inp.filter((v) => v === 20 || v === 40 || v === 60).length;
       return { done: n >= 30, score: total, n, in20, t20: inp.filter((v) => v === 60).length, avg: n ? (total / n) * 3 : 0, visit: visitOf(inp).map((v) => P20_LABEL[v]) };
     },
+    view: () => [0, -0.72, 0.43],
+    fromHit: (h) => ([20, 1, 5].includes(h.n) ? h.v : 0),
+    preview(h) { const v = this.fromHit(h); return v ? `${h.label} · ${v}` : `${h.label} · Fuera (0)`; },
     render(st) {
       const b = (v, l, c = '') => `<button class="${c}" data-action="din" data-v="${v}">${l}</button>`;
+      if (boardMode()) {
+        return `<div class="big-target compact">${st.score}</div>${slots(st.visit)}
+          <p class="muted small" style="text-align:center">Dardo ${Math.min(st.n + 1, 30)}/30 · Media ${f1(st.avg)} · En el 20 ${pct(st.in20, st.n)} · T20: ${st.t20}</p>
+          ${boardBlock(this.view(), b(0, 'Fuera / otro', 'danger'))}`;
+      }
       return `<div class="big-target">${st.score}</div>
         ${slots(st.visit)}
         <p class="muted" style="text-align:center">Dardo ${Math.min(st.n + 1, 30)}/30 · Media ${f1(st.avg)} · En el 20 ${pct(st.in20, st.n)} · T20: ${st.t20}</p>
@@ -148,7 +195,7 @@ const DRILLS = {
           ${b(5, '5')}${b(20, '20')}${b(1, '1')}
           ${b(15, 'T5')}${b(60, 'T20', 'primary')}${b(3, 'T1')}
         </div>
-        <button class="danger block" style="margin-top:6px" data-action="din" data-v="0">Fuera / otro número</button>`;
+        <button class="danger block" style="margin-top:6px" data-action="din" data-v="0">Fuera / otro número</button>${toBoardBtn}`;
     },
     detail: (st) => `media ${f1(st.avg)} · ${pct(st.in20, st.n)} en el 20 · ${st.t20} T20`,
   },
@@ -370,13 +417,17 @@ function drillState() {
   const c = S.currentDrill;
   return DRILLS[c.key].compute(c.inputs, c.cfg);
 }
-function drillInput(v) {
+function drillInput(v, pos = null) {
   const c = S.currentDrill, D = DRILLS[c.key];
   const st = drillState();
   if (st.done) return;
   const err = D.validate?.(st, v);
   if (err) { toast(err); return; }
+  c.pos = c.pos || [];
+  while (c.pos.length < c.inputs.length) c.pos.push(null);
+  c.pos.length = c.inputs.length;
   c.inputs.push(v);
+  c.pos.push(pos);
   save();
   render();
 }
@@ -632,6 +683,53 @@ function matchTabView() {
     ${recent ? `<h2>Últimas partidas</h2><div class="card"><table><tr><th>Fecha</th><th>Jugadores</th><th class="num">Legs</th><th class="num">Medias</th></tr>${recent}</table></div>` : ''}`;
 }
 
+// ---------- Mapa de tus grupos (Puntos al 20) ----------
+// Centro del grupo respecto al centro del T20 y dispersión media, en mm reales.
+function groupStats(pts) {
+  const n = pts.length;
+  if (!n) return null;
+  const mx = sum(pts.map((p) => p[0])) / n, my = sum(pts.map((p) => p[1])) / n;
+  const spread = sum(pts.map((p) => Math.hypot(p[0] - mx, p[1] - my))) / n;
+  const [tx, ty] = Board.point(20, (Board.R.tIn + Board.R.tOut) / 2);
+  return { n, mx, my, spread, dx: (mx - tx) * Board.MM, dy: (my - ty) * Board.MM, spreadMM: spread * Board.MM };
+}
+function groupText(g) {
+  const h = Math.abs(g.dx) < 5 ? 'centrado' : `${Math.round(Math.abs(g.dx))} mm hacia el ${g.dx < 0 ? '5' : '1'}`;
+  const v = Math.abs(g.dy) < 5 ? 'a buena altura' : `${Math.round(Math.abs(g.dy))} mm ${g.dy < 0 ? 'alto (hacia el D20)' : 'bajo (hacia el 20 de dentro)'}`;
+  return `${h}, ${v}`;
+}
+function heatView(pid) {
+  const all = drillHistory('p20', pid).filter((d) => d.pos?.some(Boolean));
+  if (!all.length) return '';
+  const used = [...new Set(all.map((d) => d.set ?? null))].filter(Boolean);
+  const sel = ui.heatSet && used.includes(ui.heatSet) ? ui.heatSet : '';
+  const pick = all.filter((d) => !sel || d.set === sel).slice(-10);
+  const pts = pick.flatMap((d) => d.pos.filter(Boolean));
+  const g = groupStats(pts);
+  const inT20 = pts.filter((p) => Board.hitAt(p[0], p[1]).label === 'T20').length;
+  const in20 = pts.filter((p) => Board.hitAt(p[0], p[1]).n === 20).length;
+  const filter = used.length
+    ? `<div class="row wrap" style="margin:6px 0">${[['', 'Todos'], ...used.map((id) => [id, '🎯 ' + setName(id)])].map(([id, l]) => `<button class="${id === sel ? 'sel' : ''}" style="min-height:36px;padding:6px 10px" data-action="heatset" data-id="${id}">${esc(l)}</button>`).join('')}</div>`
+    : '';
+  const bySet = used.map((id) => {
+    const p = all.filter((d) => d.set === id).flatMap((d) => d.pos.filter(Boolean));
+    if (p.length < 30) return `<li>🎯 ${esc(setName(id))}: faltan datos (${p.length}/30 dardos marcados en la diana)</li>`;
+    const gs = groupStats(p);
+    return `<li>🎯 ${esc(setName(id))}: dispersión <b>${Math.round(gs.spreadMM)} mm</b> · ${groupText(gs)}</li>`;
+  }).join('');
+  return `<h2>Mapa de tus grupos</h2>
+    <div class="card"><div class="muted small">Puntos al 20 · últimas ${pick.length} sesiones · ${pts.length} dardos</div>${filter}
+      <div class="boardwrap" style="margin-top:6px">${Board.svg([0, -0.7, 0.55], { heat: pts, cross: { x: g.mx, y: g.my, r: g.spread } })}</div>
+      <p class="small" style="margin-top:8px">Centro de tu grupo: <b>${groupText(g)}</b> respecto al T20.<br>
+      Dispersión media: <b>${Math.round(g.spreadMM)} mm</b> (el triple mide 8 mm de alto y el 20, unos 50 mm de ancho a esa altura).<br>
+      En el 20: <b>${pct(in20, pts.length)}</b> · En el T20: <b>${pct(inT20, pts.length)}</b></p>
+      ${bySet ? `<p class="small muted" style="margin-top:8px">Por juego de dardos (menos dispersión = grupo más cerrado):</p><ul class="tips small">${bySet}</ul>` : ''}
+      <details><summary class="small">Cómo leerlo</summary><ul class="tips small">
+        <li>Si el centro se desvía siempre hacia el mismo lado, es un fallo repetido de técnica (codo, alineación del pie o suelta), no mala suerte: corrige eso antes que nada.</li>
+        <li>Si está centrado pero muy abierto, toca trabajar la repetición del movimiento: mismo ritmo y misma postura en cada dardo.</li>
+        <li>Un grupo que cae alto o bajo suele ser cuestión de la altura a la que sueltas o del arco del lanzamiento.</li></ul></details></div>`;
+}
+
 function meanVar(v) {
   const n = v.length, m = sum(v) / n;
   return { n, m, v: n > 1 ? sum(v.map((x) => (x - m) ** 2)) / (n - 1) : 0 };
@@ -710,6 +808,7 @@ function statsView() {
       })()}`
       : '<p class="muted">Aún no hay partidas guardadas.</p>'}
     <h2>Entrenamiento</h2>${drills || '<p class="muted">Aún no hay ejercicios guardados.</p>'}
+    ${heatView(pid)}
     ${setsCompareView(pid)}`;
 }
 
@@ -772,7 +871,9 @@ const actions = {
     ui.screen = 'drill'; ui.kp = ''; save(); window.scrollTo(0, 0);
   },
   din: (d) => drillInput(Number(d.v)),
-  dundo: () => { S.currentDrill.inputs.pop(); save(); },
+  dundo: () => { const c = S.currentDrill; c.inputs.pop(); if (c.pos && c.pos.length > c.inputs.length) c.pos.length = c.inputs.length; save(); },
+  heatset: (d) => { ui.heatSet = d.id || ''; },
+  inputmode: () => { S.prefs = S.prefs || {}; S.prefs.input = boardMode() ? 'buttons' : 'board'; save(); },
   drillquit: () => {
     if (S.currentDrill.inputs.length && !confirm('¿Salir? El ejercicio queda a medias y podrás continuarlo.')) return;
     if (!S.currentDrill.inputs.length) S.currentDrill = null;
@@ -781,7 +882,7 @@ const actions = {
   drillsave: () => {
     const c = S.currentDrill, st = drillState();
     const before = drillSummary(c.key, c.pid).ls;
-    S.drills.push({ id: uid(), key: c.key, pid: c.pid, set: c.set ?? null, t: Date.now(), score: st.score, darts: c.inputs.length, cfg: { ...c.cfg, qs: undefined }, detail: DRILLS[c.key].detail?.(st) });
+    S.drills.push({ id: uid(), key: c.key, pid: c.pid, set: c.set ?? null, t: Date.now(), score: st.score, darts: c.inputs.length, pos: c.pos?.some(Boolean) ? c.pos.map((p) => p && [+p[0].toFixed(4), +p[1].toFixed(4)]) : undefined, cfg: { ...c.cfg, qs: undefined }, detail: DRILLS[c.key].detail?.(st) });
     S.currentDrill = null; ui.screen = null; ui.tab = 'home'; save();
     const D = DRILLS[c.key], after = drillSummary(c.key, c.pid).ls;
     if (after.lvl > before.lvl) {
@@ -858,6 +959,39 @@ const actions = {
   },
 };
 
+// Diana táctil: al tocar se ve qué hay debajo del dedo; se puede arrastrar para
+// afinar y el dardo se apunta al levantar el dedo.
+let tapState = null;
+function tapMove(e) {
+  const pt = new DOMPoint(e.clientX, e.clientY).matrixTransform(tapState.svg.getScreenCTM().inverse());
+  tapState.p = [pt.x, pt.y];
+  const mark = tapState.svg.querySelector('#tapmark');
+  mark.setAttribute('cx', pt.x); mark.setAttribute('cy', pt.y); mark.setAttribute('visibility', 'visible');
+  const D = DRILLS[S.currentDrill.key], h = Board.hitAt(pt.x, pt.y);
+  const lab = $('#taplabel');
+  lab.textContent = D.preview(h, drillState());
+  lab.classList.remove('muted');
+}
+document.addEventListener('pointerdown', (e) => {
+  const svg = e.target.closest?.('svg[data-tap]');
+  if (!svg || !S.currentDrill) return;
+  e.preventDefault();
+  try { svg.setPointerCapture(e.pointerId); } catch (err) { /* sin captura */ }
+  tapState = { svg };
+  tapMove(e);
+}, { passive: false });
+document.addEventListener('pointermove', (e) => { if (tapState) tapMove(e); });
+document.addEventListener('pointerup', () => {
+  if (!tapState) return;
+  const p = tapState.p;
+  tapState = null;
+  if (!p || !S.currentDrill) return;
+  if (navigator.vibrate) navigator.vibrate(15);
+  const D = DRILLS[S.currentDrill.key];
+  drillInput(D.fromHit(Board.hitAt(p[0], p[1]), drillState()), p);
+});
+document.addEventListener('pointercancel', () => { if (tapState) { tapState = null; render(); } });
+
 // Respuesta inmediata al tocar: el botón se hunde (y vibra en Android) antes del click.
 document.addEventListener('pointerdown', (e) => {
   const b = e.target.closest('button');
@@ -897,7 +1031,7 @@ document.addEventListener('change', (e) => {
         const d = JSON.parse(txt);
         if (!Array.isArray(d.players) || !Array.isArray(d.games) || !Array.isArray(d.drills)) throw new Error('formato no válido');
         if (!confirm(`Importar ${d.games.length} partidas y ${d.drills.length} ejercicios? Sustituye los datos actuales.`)) return;
-        S = { sets: [], activeSet: {}, ...d, currentDrill: null, currentMatch: d.currentMatch ?? null };
+        S = { sets: [], activeSet: {}, prefs: { input: 'board' }, ...d, currentDrill: null, currentMatch: d.currentMatch ?? null };
         ui.pid = S.me; ui.setup.players = [S.me]; save(); render();
       } catch (err) { toast('No se pudo importar: ' + err.message); }
     });
