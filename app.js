@@ -531,7 +531,7 @@ function drillInput(v, pos = null) {
 }
 function drillView() {
   const c = S.currentDrill, D = DRILLS[c.key], st = drillState();
-  const head = `<div class="row spread"><div><h1 style="margin:0">${D.name}</h1><span class="muted small">${c.players ? c.players.map(pname).map(esc).join(' · ') : esc(pname(c.pid)) + (c.set ? ' · 🎯 ' + esc(setName(c.set)) : '')} · ${D.skill}</span></div>
+  const head = `<div class="row spread"><div><h1 style="margin:0">${D.name}</h1><span class="muted small">${planTag(c)}${c.players ? c.players.map(pname).map(esc).join(' · ') : esc(pname(c.pid)) + (c.set ? ' · 🎯 ' + esc(setName(c.set)) : '')} · ${D.skill}</span></div>
     <span class="row">${voiceBtn()}<button class="ghost" data-action="drillquit">✕</button></span></div>
     ${!c.inputs.length && !c.players && setsOf(c.pid).length ? `<div class="row spread" style="margin-top:8px"><span class="muted small">Juegas con</span>${setSelect(c.pid, c.set ?? null, 'drill')}</div>` : ''}
     <details><summary>Cómo se juega</summary><p class="small">${D.how}</p></details>`;
@@ -729,9 +729,36 @@ function focusDrill(pid) {
   return pick;
 }
 
+// ---------- Sesión guiada ----------
+// Calentamiento, el foco, scoring, dobles y cierres; una vez por semana, además, Primeros 9
+// para medirte. Al guardar un ejercicio de la sesión arranca el siguiente.
+const today = () => new Date().toDateString();
+function buildPlan(pid) {
+  const lad = drillSummary('ladder', pid);
+  const keys = ['atc_s', focusDrill(pid).k, 'p20', 'bob27', lad.n && lad.avg5 >= 60 ? 'catch40' : 'ladder'];
+  const week = Date.now() - 7 * 864e5;
+  if (!S.drills.some((d) => d.pid === pid && ['first9', 'jdc'].includes(d.key) && d.t > week)) keys.push('first9');
+  return [...new Set(keys)];
+}
+const planOn = (pid) => S.plan && S.plan.pid === pid && S.plan.day === today() && S.plan.i < S.plan.keys.length;
+const planTag = (c) => (planOn(c.pid) && S.plan.keys[S.plan.i] === c.key ? `<span class="tag ok">Sesión ${S.plan.i + 1}/${S.plan.keys.length}</span> ` : '');
+function planCard(pid) {
+  const p = S.plan;
+  const items = p.keys.map((k, i) => {
+    const done = p.scores[i];
+    return `<li class="${i === p.i ? 'now' : done ? 'done' : ''}">${done ? '✔' : i === p.i ? '▶' : '·'} ${DRILLS[k].name}${done ? ` <span class="muted">— ${done.score} ${DRILLS[k].unit}</span>` : ''}</li>`;
+  }).join('');
+  const cur = p.keys[p.i], resumeIt = S.currentDrill?.key === cur && S.currentDrill.pid === pid;
+  return `<div class="card" style="border-left-color:var(--red)">
+    <div class="row spread"><span class="tag warn">Sesión de hoy</span><span class="muted small">${p.i}/${p.keys.length} hechos</span></div>
+    <ul class="plan">${items}</ul>
+    <button class="primary block" ${resumeIt ? 'data-action="resume" data-s="drill"' : 'data-action="plannext"'}>▶ ${resumeIt ? 'Continuar' : 'Empezar'}: ${DRILLS[cur].name}</button>
+    <button class="ghost block" style="margin-top:6px" data-action="planend">Terminar la sesión</button></div>`;
+}
+
 function homeView() {
   const pid = ui.pid;
-  const resume = S.currentDrill
+  const resume = S.currentDrill && !(planOn(pid) && S.currentDrill.key === S.plan.keys[S.plan.i])
     ? `<div class="card tap" data-action="resume" data-s="drill"><b>▶ Continuar: ${DRILLS[S.currentDrill.key].name}</b></div>` : '';
   const f = focusDrill(pid);
   const fD = DRILLS[f.k];
@@ -753,9 +780,11 @@ function homeView() {
     : `<p class="small muted" style="margin:-4px 0 12px">¿Tienes varios juegos de dardos? Añádelos en Ajustes y la app te dirá con cuál rindes mejor.</p>`;
   return `<div class="row spread"><h1>Entrenar</h1>${playerSelect('pid', pid)}</div>${setBar}
     ${resume}
-    <div class="card" style="border-left-color:var(--red)">
+    ${planOn(pid) ? planCard(pid) : `<div class="card" style="border-left-color:var(--red)">
       <span class="tag warn">Foco de hoy</span><h3 style="margin-top:6px">${fD.name}</h3><p class="small muted">${why}</p>
-      <button class="primary block" data-action="drillstart" data-k="${f.k}">Empezar</button></div>
+      <button class="primary block" data-action="planstart">▶ Sesión guiada · ${buildPlan(pid).length} ejercicios</button>
+      <p class="small muted" style="margin:6px 0">${buildPlan(pid).map((k) => DRILLS[k].name).join(' → ')}</p>
+      <button class="block" data-action="drillstart" data-k="${f.k}">Solo el foco</button></div>`}
     <details class="card"><summary><b>Sesión recomendada (~35 min) para media ~38</b></summary>
       <ul class="tips small">
         <li><b>5′ Alrededor del reloj</b> — calentamiento y ritmo de lanzamiento.</li>
@@ -1035,13 +1064,49 @@ const actions = {
     }
     const before = drillSummary(c.key, c.pid).ls;
     S.drills.push({ id: uid(), key: c.key, pid: c.pid, set: c.set ?? null, t: Date.now(), score: st.score, darts: c.inputs.length, pos: c.pos?.some(Boolean) ? c.pos.map((p) => p && [+p[0].toFixed(4), +p[1].toFixed(4)]) : undefined, cfg: { ...c.cfg, qs: undefined }, detail: DRILLS[c.key].detail?.(st) });
+    const inPlan = planOn(c.pid) && S.plan.keys[S.plan.i] === c.key;
     S.currentDrill = null; ui.screen = null; ui.tab = 'home'; save();
     const D = DRILLS[c.key], after = drillSummary(c.key, c.pid).ls;
-    if (after.lvl > before.lvl) {
-      modal(`<h3>🏆 ¡Subes de nivel!</h3><p><b>${D.name}</b>: ${after.max ? 'has completado todos los niveles. ¡Ejercicio dominado!' : `ahora estás en el nivel ${after.level} de ${after.total}.`}</p>
-        <p class="muted">${after.max ? 'Dale más tiempo a los ejercicios donde vas más flojo.' : `Nuevo objetivo: ${cmp(D)} ${after.target} ${D.unit} de media en ${LEVEL_WINDOW} sesiones.`}</p>
-        <button class="primary block" data-action="close">¡Vamos!</button>`);
+    const up = after.lvl > before.lvl
+      ? `<h3>🏆 ¡Subes de nivel!</h3><p><b>${D.name}</b>: ${after.max ? 'has completado todos los niveles. ¡Ejercicio dominado!' : `ahora estás en el nivel ${after.level} de ${after.total}.`}</p>
+        <p class="muted">${after.max ? 'Dale más tiempo a los ejercicios donde vas más flojo.' : `Nuevo objetivo: ${cmp(D)} ${after.target} ${D.unit} de media en ${LEVEL_WINDOW} sesiones.`}</p>` : '';
+    if (inPlan) {
+      const p = S.plan;
+      p.scores[p.i] = { score: st.score };
+      p.i++;
+      save();
+      if (p.i < p.keys.length) {
+        const next = DRILLS[p.keys[p.i]];
+        actions.drillstart({ k: p.keys[p.i] });
+        say(`Siguiente: ${next.name}`);
+        modal(`${up || `<h3>✔ ${D.name}: ${st.score} ${D.unit}</h3>`}<p>Siguiente (${p.i + 1}/${p.keys.length}): <b>${next.name}</b></p>
+          <p class="small muted">${next.sub}</p>
+          <button class="primary block" data-action="close">¡Vamos!</button>
+          <button class="ghost block" style="margin-top:6px" data-action="planend">Terminar la sesión aquí</button>`);
+        return;
+      }
+      const list = p.keys.map((k, i) => `<li>${DRILLS[k].name}: <b>${p.scores[i]?.score ?? '–'}</b> ${DRILLS[k].unit}</li>`).join('');
+      say({ text: '¡Sesión completada!', pitch: 1.25, fx: 'win' });
+      modal(`${up}<h3>🎯 ¡Sesión completada!</h3><ul class="tips small">${list}</ul><button class="primary block" data-action="close">Hecho</button>`);
+      return;
     }
+    if (up) modal(`${up}<button class="primary block" data-action="close">¡Vamos!</button>`);
+  },
+  planstart: () => {
+    if (S.currentDrill?.inputs.length && !confirm('Hay un ejercicio a medias. ¿Descartarlo y empezar la sesión?')) return;
+    S.currentDrill = null;
+    S.plan = { pid: ui.pid, day: today(), keys: buildPlan(ui.pid), i: 0, scores: [] };
+    actions.drillstart({ k: S.plan.keys[0] });
+  },
+  plannext: () => {
+    if (S.currentDrill?.inputs.length && !confirm('Hay otro ejercicio a medias. ¿Descartarlo?')) return;
+    S.currentDrill = null;
+    actions.drillstart({ k: S.plan.keys[S.plan.i] });
+  },
+  planend: () => {
+    closeModal();
+    if (S.currentDrill && !S.currentDrill.inputs.length) { S.currentDrill = null; ui.screen = null; }
+    S.plan = null; save();
   },
   // teclado
   kp: (d) => { if (ui.kp.length < 3) ui.kp = (ui.kp === '0' ? '' : ui.kp) + d.v; const el = $('#kpv'); if (el) el.textContent = ui.kp; return false; },

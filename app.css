@@ -213,3 +213,9 @@ svg.board .nums { font-family: var(--display); }
 .crtable .crn { font: 400 1.4rem/1 var(--display); color: var(--gold); width: 22%; }
 .crtable .crm { font-size: 1.35rem; font-weight: 700; }
 .crtable tr.dead { opacity: .35; }
+
+/* Sesión guiada */
+.plan { list-style: none; padding: 0; margin: 8px 0 10px; }
+.plan li { padding: 5px 0; border-bottom: 1px solid var(--line); }
+.plan li.now { color: var(--gold); font-weight: 700; }
+.plan li.done { color: var(--muted); }

@@ -56,6 +56,10 @@ Funciona sin conexión una vez instalada. Al cambiar archivos, sube la versión 
 Los objetivos de la tabla son el **nivel 1**. Suben solos: cuando la media de 5 sesiones jugadas en un nivel alcanza su objetivo, se pasa al siguiente (los niveles están en `levels` de cada ejercicio en `DRILLS`, `app.js`). La media en partidas X01 tiene sus propios niveles: 45 → 50 → 55 → 60 → 70.
 El nivel se calcula siempre a partir del historial guardado, así que se conserva al exportar e importar datos.
 
+## Sesión guiada
+
+En Entrenar, «Sesión guiada» encadena los ejercicios del día: reloj para calentar, el foco (lo más flojo respecto a su objetivo), Puntos al 20, Bob's 27 y escalera (o Catch 40 cuando la escalera pasa de 60). Si no has hecho Primeros 9 ni JDC en la última semana, añade Primeros 9. Al guardar cada uno arranca el siguiente; la sesión se guarda y se puede seguir si se cierra la app (dura hasta el final del día).
+
 ## Juegos con amigos
 
 En la pestaña Partida se elige el juego: X01, Cricket (normal o cut-throat), Shanghái (1→7, 1→10 o 1→20), Burma Road o Killer (2 jugadores o más). Se marca dardo a dardo, tocando la diana o con botones, y la voz canta las jugadas y de quién es el turno. Cricket, Shanghái y Burma Road con un solo jugador cuentan como ejercicio, con sus niveles; con varios se guardan en «Últimos juegos». La lógica está en `games.js`: cada dardo se guarda como `número × 10 + multiplicador` y el estado se recalcula desde la lista de dardos, así que deshacer es quitar el último.
