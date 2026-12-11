@@ -82,15 +82,19 @@ function closeModal() { const m = $('#modal'); m.hidden = true; m.innerHTML = ''
 // Cada ejercicio guarda una lista de entradas (inputs) y compute() deriva el estado:
 // así deshacer es simplemente quitar la última entrada.
 
-// Dardos de la tirada en curso; tras el 3.º se sigue mostrando la tirada completa
-// hasta que empieza la siguiente, para confirmar que el último toque contó.
+// Dardos de la tirada en curso; tras el 3.º devuelve la tirada completa y slots()
+// la enseña como «Tirada anterior» con las casillas ya vacías para la siguiente.
 function visitOf(arr) {
   const k = arr.length;
   if (!k) return [];
   return arr.slice(k % 3 === 0 ? k - 3 : k - (k % 3));
 }
-function slots(labels) {
-  return `<div class="slots ${labels.length === 3 ? 'full' : ''}">${[0, 1, 2].map((i) => `<span class="${labels[i] != null ? 'on' : ''}${i === labels.length - 1 ? ' new' : ''}">${labels[i] ?? ''}</span>`).join('')}</div>`;
+// keep: dejar las 3 casillas llenas (la CPU enseña así su tirada antes de anotarla).
+function slots(labels, keep = false, prev = null) {
+  const done = labels.length === 3 && !keep, cur = done ? [] : labels;
+  if (done) prev = labels;
+  const boxes = `<div class="slots ${cur.length === 3 ? 'full' : ''}">${[0, 1, 2].map((i) => `<span class="${cur[i] != null ? 'on' : ''}${i === cur.length - 1 ? ' new' : ''}">${cur[i] ?? ''}</span>`).join('')}</div>`;
+  return keep ? boxes : `${boxes}<div class="prevvisit">${prev?.length ? `Tirada anterior: <b>${prev.join(' · ')}</b>` : '&nbsp;'}</div>`;
 }
 
 // ---------- Voz (síntesis de voz del propio móvil) ----------
@@ -167,11 +171,11 @@ const boardMode = () => (S.prefs?.input ?? 'board') === 'board';
 // Posiciones de los dardos de la tirada (mismo criterio que visitOf).
 function visitPos() {
   const c = S.currentDrill, k = c.inputs.length;
-  if (!k) return [];
-  return (c.pos || []).slice(k % 3 === 0 ? k - 3 : k - (k % 3), k).filter(Boolean);
+  if (!k || k % 3 === 0) return []; // tirada completa: la diana queda limpia para la siguiente
+  return (c.pos || []).slice(k - (k % 3), k).filter(Boolean);
 }
 function boardBlock(view, missBtn) {
-  return `<div id="taplabel" class="muted">Toca la zona donde ha caído (número, triple o doble)</div>
+  return `<div id="taplabel" class="muted">Toca dónde cayó: número, triple o doble</div>
     <div class="boardwrap">${Board.svg(view, { darts: visitPos(), tap: true })}</div>
     <div class="grid2" style="margin-top:6px">${missBtn}<button data-action="inputmode">⌨ Botones</button></div>`;
 }
@@ -730,8 +734,8 @@ function dartPanel(m) {
   const n = aim === 'Bull' || aim === '25' ? 25 : Number(aim.replace(/^[TD]/, ''));
   const view = n === 25 ? [0, 0, 0.32] : [...Board.point(n, aim[0] === 'D' ? 0.84 : aim[0] === 'T' ? 0.6 : 0.7), 0.46];
   return `<div class="row spread"><span class="muted small">Turno de <b>${esc(pname(m.players[curPi(m)]))}</b> · dardo a dardo</span><span style="color:var(--gold)">${route ? route.join(' · ') : 'Sin cierre: prepara'}</span></div>
-    ${slots(pend.map((d) => d.l))}
-    <div id="taplabel" class="muted">Toca la zona donde ha caído (número, triple o doble)</div>
+    ${slots(pend.map((d) => d.l), false, pend.length ? null : [...legOf(m).visits].reverse().find((v) => v.pi === curPi(m))?.darts)}
+    <div id="taplabel" class="muted">Toca dónde cayó: número, triple o doble</div>
     <div class="boardwrap">${Board.svg(view, { darts: pend.map((d) => d.p).filter(Boolean), tap: true })}</div>
     <div class="grid2" style="margin-top:6px"><button class="danger" data-action="x01miss">Fuera (0)</button><button data-action="inputmode" ${pend.length ? 'disabled' : ''}>⌨ Teclado</button></div>
     <button class="block" style="margin-top:6px" data-action="x01undo">↶ Deshacer</button>
@@ -821,7 +825,7 @@ function cpuPanel(m) {
   const c = ui.cpu, shown = c ? c.r.darts.slice(0, c.shown) : [];
   const pts = shown.map((d) => [d.x.toFixed(4), d.y.toFixed(4)]);
   return `<div class="card cputurn"><div class="row spread"><b>🤖 Tira la CPU…</b><span class="muted small">nivel ${m.cpu}</span></div>
-      ${slots(shown.map((d) => d.label))}
+      ${slots(shown.map((d) => d.label), true)}
       <div class="boardwrap">${Board.svg([0, 0, 1.22], { darts: pts, square: true })}</div></div>
     <button class="block" data-action="x01undo">↶ Deshacer mi última tirada</button>`;
 }

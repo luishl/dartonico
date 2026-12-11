@@ -222,3 +222,5 @@ svg.board .nums { font-family: var(--display); }
 .plan li.done { color: var(--muted); }
 .cputurn .boardwrap { max-width: min(100%, 44vh); margin: 8px auto 0; }
 .grid4 button small { opacity: .7; font-size: .75em; }
+.prevvisit { text-align: center; font-size: .8rem; color: var(--muted); min-height: 1.2em; margin-bottom: 4px; }
+.prevvisit b { color: var(--text); }
