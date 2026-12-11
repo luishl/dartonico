@@ -17,7 +17,14 @@ const $ = (sel) => document.querySelector(sel);
 function load() {
   try {
     const d = JSON.parse(localStorage.getItem(KEY));
-    if (d && Array.isArray(d.players)) return { sets: [], activeSet: {}, prefs: { input: 'board' }, party: [], ...d };
+    if (d && Array.isArray(d.players)) {
+      // Bob's 27 antiguos: una eliminación se guardaba con puntos negativos; ahora cuenta el doble alcanzado.
+      for (const x of d.drills || []) {
+        const m = x.key === 'bob27' && x.reach == null && x.score <= 0 && /ronda (\d+)/.exec(x.detail || '');
+        if (m) { x.reach = Number(m[1]); x.score = 0; x.detail = `eliminado en D${x.reach > 20 ? '-Bull' : x.reach} (cuenta 0 para la media)`.replace('D-Bull', 'Bull'); }
+      }
+      return { sets: [], activeSet: {}, prefs: { input: 'board' }, party: [], ...d };
+    }
   } catch (e) { /* datos corruptos o vacíos */ }
   const me = { id: uid(), name: 'Yo' };
   return { v: 1, players: [me], me: me.id, games: [], drills: [], party: [], sets: [], activeSet: {}, prefs: { input: 'board' }, currentMatch: null, currentDrill: null };
@@ -164,7 +171,7 @@ function visitPos() {
   return (c.pos || []).slice(k % 3 === 0 ? k - 3 : k - (k % 3), k).filter(Boolean);
 }
 function boardBlock(view, missBtn) {
-  return `<div id="taplabel" class="muted">Toca donde ha caído el dardo</div>
+  return `<div id="taplabel" class="muted">Toca la zona donde ha caído (número, triple o doble)</div>
     <div class="boardwrap">${Board.svg(view, { darts: visitPos(), tap: true })}</div>
     <div class="grid2" style="margin-top:6px">${missBtn}<button data-action="inputmode">⌨ Botones</button></div>`;
 }
@@ -232,6 +239,7 @@ function atc(mode) {
 }
 
 const P20_LABEL = { 0: '✘', 1: '1', 2: 'D1', 3: 'T1', 5: '5', 10: 'D5', 15: 'T5', 20: '20', 40: 'D20', 60: 'T20' };
+const bobLabel = (reach) => (BOB[reach - 1]?.l === 'D-Bull' ? 'Bull' : BOB[reach - 1]?.l ?? '?');
 const BOB = Array.from({ length: 20 }, (_, i) => ({ l: 'D' + (i + 1), v: 2 * (i + 1) })).concat({ l: 'D-Bull', v: 50 });
 
 const DRILLS = {
@@ -296,19 +304,23 @@ const DRILLS = {
         r++;
         if (s <= 0) { dead = true; break; }
       }
-      return { done: dead || r >= BOB.length, score: s, r, dead, target: BOB[r]?.l, hits: sum(inp) };
+      // Eliminado: lo que cuenta es hasta qué doble llegaste (reach); para la media vale 0.
+      return { done: dead || r >= BOB.length, score: dead ? 0 : s, pts: s, reach: dead ? r : undefined, r, dead, target: BOB[r]?.l, hits: sum(inp) };
     },
     render(st) {
       return `<div class="big-target">${st.target}</div>
-        <p class="muted" style="text-align:center">Puntos: <b style="color:var(--text)">${st.score}</b> · Ronda ${st.r + 1}/21 · Dobles ${st.hits}/${st.r * 3}<br>¿Cuántos dardos entraron en el doble?</p>
+        <p class="muted" style="text-align:center">Puntos: <b style="color:var(--text)">${st.pts}</b> · Ronda ${st.r + 1}/21 · Dobles ${st.hits}/${st.r * 3}<br>¿Cuántos dardos entraron en el doble?</p>
         <div class="grid4">${[0, 1, 2, 3].map((n) => `<button class="${n ? 'primary' : 'danger'}" data-action="din" data-v="${n}">${n}</button>`).join('')}</div>`;
     },
-    detail: (st) => (st.dead ? `caído en ronda ${st.r}` : `completado · ${pct(st.hits, st.r * 3)} dobles`),
+    detail: (st) => (st.dead ? `eliminado en ${bobLabel(st.reach)} (cuenta 0 para la media)` : `completado · ${pct(st.hits, st.r * 3)} dobles`),
+    // Completar siempre es mejor que caer; entre eliminaciones, mejor cuanto más lejos.
+    rank: (d) => (d.reach != null ? d.reach - 100 : d.score),
+    fmt: (d) => (d.reach != null ? `✗ ${bobLabel(d.reach)}` : d.score),
     // Para «Tus dobles»: 3 dardos a cada doble jugado.
     dbl: (inp) => Object.fromEntries(inp.map((h, r) => [BOB[r].l, [3, h]])),
-    say: (st, v) => (st.dead ? { text: `Eliminado con ${st.score} puntos`, pitch: 0.8, fx: 'bust' }
+    say: (st, v) => (st.dead ? { text: `Eliminado en ${spoken(bobLabel(st.reach))}`, pitch: 0.8, fx: 'bust' }
       : st.done ? { text: `¡Terminado! ${st.score} puntos`, pitch: 1.2, fx: 'win' }
-      : [{ text: v ? `¡${st.score}!` : String(st.score), pitch: v >= 2 ? 1.25 : v ? 1.1 : 0.85, fx: v === 3 ? 'big' : v === 2 ? 'ton' : undefined }, spoken(st.target)]),
+      : [{ text: v ? `¡${st.pts}!` : String(st.pts), pitch: v >= 2 ? 1.25 : v ? 1.1 : 0.85, fx: v === 3 ? 'big' : v === 2 ? 'ton' : undefined }, spoken(st.target)]),
   },
   ladder: {
     name: 'Escalera de cierres', sub: 'Desde 41, 9 dardos por cierre', skill: 'Cierres',
@@ -505,9 +517,10 @@ function drillSummary(key, pid) {
   const D = DRILLS[key], list = drillHistory(key, pid), sc = list.map((d) => d.score);
   const ls = levelState(sc, D.levels, D.better);
   if (!sc.length) return { n: 0, list, sc, ls, target: ls.target, progress: 0 };
-  const best = D.better === 'high' ? Math.max(...sc) : Math.min(...sc);
+  const rank = D.rank || ((d) => d.score), fmt = D.fmt || ((d) => d.score);
+  const bestRec = list.reduce((a, d) => ((D.better === 'high' ? rank(d) > rank(a) : rank(d) < rank(a)) ? d : a));
   const last5 = sc.slice(-5), avg5 = sum(last5) / last5.length;
-  return { n: sc.length, list, sc, ls, target: ls.target, last: sc[sc.length - 1], best, avg5, progress: ls.max ? 1.5 : ls.progress };
+  return { n: sc.length, list, sc, ls, target: ls.target, last: fmt(list[list.length - 1]), best: fmt(bestRec), bestRank: rank(bestRec), avg5, progress: ls.max ? 1.5 : ls.progress };
 }
 
 // ---------- Teclado numérico (X01 y escalera) ----------
@@ -576,9 +589,10 @@ function drillView() {
   }
   if (st.done) {
     const sm = drillSummary(c.key, c.pid);
-    const better = sm.n && (D.better === 'high' ? st.score > sm.best : st.score < sm.best);
+    const rec = { score: st.score, reach: st.reach }, r = (D.rank || ((d) => d.score))(rec);
+    const better = sm.n && (D.better === 'high' ? r > sm.bestRank : r < sm.bestRank);
     return `${head}${D.feedback ? D.feedback(st) : ''}<div class="card" style="text-align:center">
-      <p class="muted">Resultado</p><div class="big-target">${st.score}</div><p>${D.unit} · ${D.detail ? D.detail(st) : ''}</p>
+      <p class="muted">Resultado</p><div class="big-target">${D.fmt ? D.fmt(rec) : st.score}</div><p>${st.reach != null ? '' : D.unit + ' · '}${D.detail ? D.detail(st) : ''}</p>
       <p>${!sm.n ? '¡Primera marca registrada!' : better ? '🔥 ¡Nuevo récord!' : `Récord: ${sm.best} · Media últimas 5: ${f1(sm.avg5)}`}</p>
       <p class="muted small">${levelLabel(sm.ls)} · objetivo ${cmp(D)} ${sm.target} ${D.unit} de media en ${LEVEL_WINDOW} sesiones (llevas ${Math.min(sm.ls.winN, LEVEL_WINDOW)} en este nivel)</p></div>
       <div class="grid2"><button data-action="dundo">Deshacer último</button><button class="primary" data-action="drillsave">Guardar</button></div>`;
@@ -717,7 +731,7 @@ function dartPanel(m) {
   const view = n === 25 ? [0, 0, 0.32] : [...Board.point(n, aim[0] === 'D' ? 0.84 : aim[0] === 'T' ? 0.6 : 0.7), 0.46];
   return `<div class="row spread"><span class="muted small">Turno de <b>${esc(pname(m.players[curPi(m)]))}</b> · dardo a dardo</span><span style="color:var(--gold)">${route ? route.join(' · ') : 'Sin cierre: prepara'}</span></div>
     ${slots(pend.map((d) => d.l))}
-    <div id="taplabel" class="muted">Toca donde ha caído el dardo</div>
+    <div id="taplabel" class="muted">Toca la zona donde ha caído (número, triple o doble)</div>
     <div class="boardwrap">${Board.svg(view, { darts: pend.map((d) => d.p).filter(Boolean), tap: true })}</div>
     <div class="grid2" style="margin-top:6px"><button class="danger" data-action="x01miss">Fuera (0)</button><button data-action="inputmode" ${pend.length ? 'disabled' : ''}>⌨ Teclado</button></div>
     <button class="block" style="margin-top:6px" data-action="x01undo">↶ Deshacer</button>
@@ -890,7 +904,7 @@ function planCard(pid) {
   const p = S.plan;
   const items = p.keys.map((k, i) => {
     const done = p.scores[i];
-    return `<li class="${i === p.i ? 'now' : done ? 'done' : ''}">${done ? '✔' : i === p.i ? '▶' : '·'} ${DRILLS[k].name}${done ? ` <span class="muted">— ${done.score} ${DRILLS[k].unit}</span>` : ''}</li>`;
+    return `<li class="${i === p.i ? 'now' : done ? 'done' : ''}">${done ? '✔' : i === p.i ? '▶' : '·'} ${DRILLS[k].name}${done ? ` <span class="muted">— ${done.show ?? done.score} ${DRILLS[k].unit}</span>` : ''}</li>`;
   }).join('');
   const cur = p.keys[p.i], resumeIt = S.currentDrill?.key === cur && S.currentDrill.pid === pid;
   return `<div class="card" style="border-left-color:var(--red)">
@@ -1013,51 +1027,62 @@ function matchTabView() {
     ${recent ? `<h2>Últimas partidas</h2><div class="card"><table><tr><th>Fecha</th><th>Jugadores</th><th class="num">Legs</th><th class="num">Medias</th></tr>${recent}</table></div>` : ''}`;
 }
 
-// ---------- Mapa de tus grupos (Puntos al 20) ----------
-// Centro del grupo respecto al centro del T20 y dispersión media, en mm reales.
-function groupStats(pts) {
-  const n = pts.length;
-  if (!n) return null;
-  const mx = sum(pts.map((p) => p[0])) / n, my = sum(pts.map((p) => p[1])) / n;
-  const spread = sum(pts.map((p) => Math.hypot(p[0] - mx, p[1] - my))) / n;
-  const [tx, ty] = Board.point(20, (Board.R.tIn + Board.R.tOut) / 2);
-  return { n, mx, my, spread, dx: (mx - tx) * Board.MM, dy: (my - ty) * Board.MM, spreadMM: spread * Board.MM };
+// ---------- Dónde caen tus dardos (Puntos al 20 / al 19) ----------
+// Solo se usa el segmento tocado (número y anillo), no el punto exacto: al marcar
+// se toca el número, así que la posición fina no es fiable y no se usa.
+const SEG_DRILLS = [
+  { key: 'p20', n: 20, right: 1, left: 5 },
+  { key: 'p19', n: 19, right: 3, left: 7 },
+];
+function segCount(pts, g) {
+  const c = { T: 0, S: 0, R: 0, L: 0, O: 0, n: pts.length };
+  for (const [x, y] of pts) {
+    const h = Board.hitAt(x, y);
+    if (h.n === g.n) c[h.ring === 'T' ? 'T' : 'S']++;
+    else if (h.n === g.right) c.R++;
+    else if (h.n === g.left) c.L++;
+    else c.O++;
+  }
+  return c;
 }
-function groupText(g) {
-  const h = Math.abs(g.dx) < 5 ? 'centrado' : `${Math.round(Math.abs(g.dx))} mm hacia el ${g.dx < 0 ? '5' : '1'}`;
-  const v = Math.abs(g.dy) < 5 ? 'a buena altura' : `${Math.round(Math.abs(g.dy))} mm ${g.dy < 0 ? 'alto (hacia el D20)' : 'bajo (hacia el 20 de dentro)'}`;
-  return `${h}, ${v}`;
+// Sesgo lateral: si caen claramente más dardos a un lado que al otro.
+function sideText(c, g) {
+  const miss = c.R + c.L;
+  if (c.n < 30 || miss < 8) return 'Aún pocos fallos laterales para ver un patrón.';
+  const share = c.R / miss;
+  if (share >= 0.65) return `Te vas más al <b>${g.right}</b> (derecha): ${Math.round(share * 100)} % de tus fallos laterales.`;
+  if (share <= 0.35) return `Te vas más al <b>${g.left}</b> (izquierda): ${Math.round((1 - share) * 100)} % de tus fallos laterales.`;
+  return `Fallas a los dos lados por igual (${g.right}: ${c.R}, ${g.left}: ${c.L}): no hay un vicio lateral.`;
 }
 function heatView(pid) {
-  const all = drillHistory('p20', pid).filter((d) => d.pos?.some(Boolean));
-  if (!all.length) return '';
-  const used = [...new Set(all.map((d) => d.set ?? null))].filter(Boolean);
-  const sel = ui.heatSet && used.includes(ui.heatSet) ? ui.heatSet : '';
-  const pick = all.filter((d) => !sel || d.set === sel).slice(-10);
-  const pts = pick.flatMap((d) => d.pos.filter(Boolean));
-  const g = groupStats(pts);
-  const inT20 = pts.filter((p) => Board.hitAt(p[0], p[1]).label === 'T20').length;
-  const in20 = pts.filter((p) => Board.hitAt(p[0], p[1]).n === 20).length;
-  const filter = used.length
-    ? `<div class="row wrap" style="margin:6px 0">${[['', 'Todos'], ...used.map((id) => [id, '🎯 ' + setName(id)])].map(([id, l]) => `<button class="${id === sel ? 'sel' : ''}" style="min-height:36px;padding:6px 10px" data-action="heatset" data-id="${id}">${esc(l)}</button>`).join('')}</div>`
-    : '';
-  const bySet = used.map((id) => {
-    const p = all.filter((d) => d.set === id).flatMap((d) => d.pos.filter(Boolean));
-    if (p.length < 30) return `<li>🎯 ${esc(setName(id))}: faltan datos (${p.length}/30 dardos marcados en la diana)</li>`;
-    const gs = groupStats(p);
-    return `<li>🎯 ${esc(setName(id))}: dispersión <b>${Math.round(gs.spreadMM)} mm</b> · ${groupText(gs)}</li>`;
+  const blocks = SEG_DRILLS.map((g) => {
+    const all = drillHistory(g.key, pid).filter((d) => d.pos?.some(Boolean));
+    if (!all.length) return '';
+    const used = [...new Set(all.map((d) => d.set ?? null))].filter(Boolean);
+    const sel = ui.heatSet && used.includes(ui.heatSet) ? ui.heatSet : '';
+    const pick = all.filter((d) => !sel || d.set === sel).slice(-10);
+    const c = segCount(pick.flatMap((d) => d.pos.filter(Boolean)), g);
+    const bar = (v, l, color) => `<div class="row spread small" style="margin-top:4px"><span style="width:34%">${l}</span>
+      <div class="bar" style="flex:1;margin:0 8px"><i style="width:${c.n ? Math.round((100 * v) / c.n) : 0}%;${color ? `background:${color}` : ''}"></i></div><b style="width:42px;text-align:right">${pct(v, c.n)}</b></div>`;
+    const filter = used.length
+      ? `<div class="row wrap" style="margin:6px 0">${[['', 'Todos'], ...used.map((id) => [id, '🎯 ' + setName(id)])].map(([id, l]) => `<button class="${id === sel ? 'sel' : ''}" style="min-height:36px;padding:6px 10px" data-action="heatset" data-id="${id}">${esc(l)}</button>`).join('')}</div>`
+      : '';
+    const bySet = used.map((id) => {
+      const cs = segCount(all.filter((d) => d.set === id).flatMap((d) => d.pos.filter(Boolean)), g);
+      return cs.n < 30 ? `<li>🎯 ${esc(setName(id))}: faltan datos (${cs.n}/30 dardos)</li>`
+        : `<li>🎯 ${esc(setName(id))}: T${g.n} <b>${pct(cs.T, cs.n)}</b> · en el ${g.n} <b>${pct(cs.T + cs.S, cs.n)}</b> · fuera del ${g.n} ${pct(cs.R + cs.L + cs.O, cs.n)}</li>`;
+    }).join('');
+    return `<div class="card"><div class="row spread"><b>${DRILLS[g.key].name}</b><span class="muted small">últimas ${pick.length} sesiones · ${c.n} dardos</span></div>${filter}
+      ${bar(c.T, `T${g.n}`)}${bar(c.S, `${g.n} sencillo`)}${bar(c.R, `${g.right} (derecha)`, '#7a8796')}${bar(c.L, `${g.left} (izquierda)`, '#7a8796')}${bar(c.O, 'Otro / fuera', '#4a5563')}
+      <p class="small" style="margin-top:8px">En el ${g.n}: <b>${pct(c.T + c.S, c.n)}</b>. ${sideText(c, g)}</p>
+      ${bySet ? `<p class="small muted" style="margin-top:6px">Por juego de dardos:</p><ul class="tips small">${bySet}</ul>` : ''}</div>`;
   }).join('');
-  return `<h2>Mapa de tus grupos</h2>
-    <div class="card"><div class="muted small">Puntos al 20 · últimas ${pick.length} sesiones · ${pts.length} dardos</div>${filter}
-      <div class="boardwrap" style="margin-top:6px">${Board.svg([0, -0.7, 0.55], { heat: pts, cross: { x: g.mx, y: g.my, r: g.spread } })}</div>
-      <p class="small" style="margin-top:8px">Centro de tu grupo: <b>${groupText(g)}</b> respecto al T20.<br>
-      Dispersión media: <b>${Math.round(g.spreadMM)} mm</b> (el triple mide 8 mm de alto y el 20, unos 50 mm de ancho a esa altura).<br>
-      En el 20: <b>${pct(in20, pts.length)}</b> · En el T20: <b>${pct(inT20, pts.length)}</b></p>
-      ${bySet ? `<p class="small muted" style="margin-top:8px">Por juego de dardos (menos dispersión = grupo más cerrado):</p><ul class="tips small">${bySet}</ul>` : ''}
-      <details><summary class="small">Cómo leerlo</summary><ul class="tips small">
-        <li>Si el centro se desvía siempre hacia el mismo lado, es un fallo repetido de técnica (codo, alineación del pie o suelta), no mala suerte: corrige eso antes que nada.</li>
-        <li>Si está centrado pero muy abierto, toca trabajar la repetición del movimiento: mismo ritmo y misma postura en cada dardo.</li>
-        <li>Un grupo que cae alto o bajo suele ser cuestión de la altura a la que sueltas o del arco del lanzamiento.</li></ul></details></div>`;
+  if (!blocks) return '';
+  return `<h2>Dónde caen tus dardos</h2>${blocks}
+    <details><summary class="small">Cómo leerlo</summary><ul class="tips small">
+      <li>Lo importante es que el grupo no se salga del número: con media ~40, meter el 85–90 % en el 20 ya da medias de 45+ aunque el triple entre poco.</li>
+      <li>Si los fallos se van casi siempre al mismo lado, es un vicio de técnica (codo, alineación del pie o suelta), no mala suerte: corrige eso antes que nada.</li>
+      <li>Si fallas a los dos lados por igual, toca trabajar la repetición: mismo ritmo y misma postura en cada dardo.</li></ul></details>`;
 }
 
 function meanVar(v) {
@@ -1290,7 +1315,7 @@ const actions = {
       return r;
     }
     const before = drillSummary(c.key, c.pid).ls;
-    S.drills.push({ id: uid(), key: c.key, pid: c.pid, set: c.set ?? null, t: Date.now(), score: st.score, darts: c.inputs.length, pos: c.pos?.some(Boolean) ? c.pos.map((p) => p && [+p[0].toFixed(4), +p[1].toFixed(4)]) : undefined, cfg: { ...c.cfg, qs: undefined }, detail: DRILLS[c.key].detail?.(st), sec: DRILLS[c.key].timed && quizAvg(c.times) != null ? Math.round(quizAvg(c.times) * 10) / 10 : undefined, dbl: DRILLS[c.key].dbl?.(c.inputs) });
+    S.drills.push({ id: uid(), key: c.key, pid: c.pid, set: c.set ?? null, t: Date.now(), score: st.score, darts: c.inputs.length, pos: c.pos?.some(Boolean) ? c.pos.map((p) => p && [+p[0].toFixed(4), +p[1].toFixed(4)]) : undefined, cfg: { ...c.cfg, qs: undefined }, detail: DRILLS[c.key].detail?.(st), sec: DRILLS[c.key].timed && quizAvg(c.times) != null ? Math.round(quizAvg(c.times) * 10) / 10 : undefined, dbl: DRILLS[c.key].dbl?.(c.inputs), reach: st.reach });
     applyDoubles();
     const inPlan = planOn(c.pid) && S.plan.keys[S.plan.i] === c.key;
     S.currentDrill = null; ui.screen = null; ui.tab = 'home'; save();
@@ -1300,7 +1325,7 @@ const actions = {
         <p class="muted">${after.max ? 'Dale más tiempo a los ejercicios donde vas más flojo.' : `Nuevo objetivo: ${cmp(D)} ${after.target} ${D.unit} de media en ${LEVEL_WINDOW} sesiones.`}</p>` : '';
     if (inPlan) {
       const p = S.plan;
-      p.scores[p.i] = { score: st.score };
+      p.scores[p.i] = { score: st.score, show: String(DRILLS[c.key].fmt ? DRILLS[c.key].fmt({ score: st.score, reach: st.reach }) : st.score) };
       p.i++;
       save();
       if (p.i < p.keys.length) {
@@ -1313,7 +1338,7 @@ const actions = {
           <button class="ghost block" style="margin-top:6px" data-action="planend">Terminar la sesión aquí</button>`);
         return;
       }
-      const list = p.keys.map((k, i) => `<li>${DRILLS[k].name}: <b>${p.scores[i]?.score ?? '–'}</b> ${DRILLS[k].unit}</li>`).join('');
+      const list = p.keys.map((k, i) => `<li>${DRILLS[k].name}: <b>${p.scores[i]?.show ?? p.scores[i]?.score ?? '–'}</b> ${DRILLS[k].unit}</li>`).join('');
       say({ text: '¡Sesión completada!', pitch: 1.25, fx: 'win' });
       modal(`${up}<h3>🎯 ¡Sesión completada!</h3><ul class="tips small">${list}</ul><button class="primary block" data-action="close">Hecho</button>`);
       return;

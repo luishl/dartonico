@@ -41,7 +41,7 @@ Funciona sin conexión una vez instalada. Al cambiar archivos, sube la versión 
 | Alrededor del reloj | Precisión / calentamiento | ≤ 50 dardos |
 | Reloj con premio (D salta 1, T salta 2) | Precisión / triples | ≤ 40 dardos |
 | Puntos al 20 (30 dardos) | Scoring / agrupación | ≥ 450 pts |
-| Bob's 27 | Dobles | ≥ 100 pts |
+| Bob's 27 | Dobles | ≥ 100 pts (si te eliminan cuenta el doble alcanzado, p. ej. «✗ D7», y vale 0 para la media) |
 | Escalera de cierres | Cierres | llegar a 55 |
 | Reloj de dobles | Dobles | ≤ 130 dardos |
 | Reloj de triples | Precisión | ≤ 150 dardos |
@@ -85,9 +85,9 @@ La CPU no inventa puntuaciones: apunta como una persona (T20 para puntuar, la ru
 
 En Ajustes se añaden los juegos de dardos de cada jugador. El juego activo (selector en Entrenar y en la configuración de la partida) queda apuntado en cada ejercicio y partida. En Stats, «Comparativa de dardos» enseña la media con cada juego y, con al menos 5 sesiones con cada uno, dice si la diferencia es real (prueba t de Welch, |t| ≥ 2) o puede ser casualidad.
 
-## Diana táctil y mapa de grupos
+## Diana táctil y dónde caen tus dardos
 
-En Puntos al 20 y en los relojes se marca cada dardo tocando la diana (se puede arrastrar para afinar; se apunta al soltar). Se guarda la posición de cada dardo y en Stats, «Mapa de tus grupos», se ve la nube de dardos de las últimas 10 sesiones de Puntos al 20, el centro del grupo respecto al T20 y la dispersión media en mm, también por juego de dardos. El modo con botones sigue disponible («⌨ Botones»).
+En Puntos al 20 y en los relojes se marca cada dardo tocando la diana, que funciona como una botonera: basta con tocar el número, el triple o el doble donde cayó. El modo con botones sigue disponible («⌨ Botones»). En Stats, «Dónde caen tus dardos» reparte los dardos de Puntos al 20 y al 19 por segmento (triple, el número, el vecino de la derecha y el de la izquierda, otros) y dice si tienes un sesgo lateral; también por juego de dardos. No se usa la posición exacta del toque: al marcar deprisa no es fiable, así que no hay mapa de calor ni dispersión en mm.
 
 ## Voz
 
